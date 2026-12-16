@@ -4,12 +4,12 @@ Windows 与 Android 共用的四人日麻识别和复盘工具。支持雀魂横
 
 ## 直接使用
 
-从仓库的 **Releases → v0.13.2** 下载对应附件。
+[发行说明](https://github.com/Night611/MahjongsoulAssistant/releases/tag/v0.13.2) · [完整源码](https://github.com/Night611/MahjongsoulAssistant/releases/download/v0.13.2/MahjongAssistant-Source-v0.13.2.zip) · [文件校验](https://github.com/Night611/MahjongsoulAssistant/releases/download/v0.13.2/SHA256SUMS.txt)
 
 | 平台 | 文件 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | MahjongAssistant-Windows-x64-v0.13.2.zip | 装有 .NET Framework 4.8 的电脑上完整解压，双击 MahjongAssistant.exe。保留同目录的配置文件、DLL 和子目录。 |
-| Android 8.0 及以上 | MahjongAssistant-Android-v0.13.2.apk | 安装后可试用模拟牌局。实时识别需要悬浮窗和录屏授权，优先选择单个应用。全屏录制时注意隐私，用完后停止录屏。 |
+| Windows x64 | [MahjongAssistant-Windows-x64-v0.13.2.zip](https://github.com/Night611/MahjongsoulAssistant/releases/download/v0.13.2/MahjongAssistant-Windows-x64-v0.13.2.zip) | 装有 .NET Framework 4.8 的电脑上完整解压，双击 MahjongAssistant.exe。保留同目录的配置文件、DLL 和子目录。 |
+| Android 8.0 及以上 | [MahjongAssistant-Android-v0.13.2.apk](https://github.com/Night611/MahjongsoulAssistant/releases/download/v0.13.2/MahjongAssistant-Android-v0.13.2.apk) | 安装后可试用模拟牌局。实时识别需要悬浮窗和录屏授权，优先选择单个应用。全屏录制时注意隐私，用完后停止录屏。 |
 
 两个版本都内置 Blue-River 和 Mortal-S42，无需下载权重或联网推理。Android 为本地测试签名，包含 arm64-v8a、armeabi-v7a、x86 和 x86_64。不同系统的录屏行为可能有差异。
 
@@ -39,14 +39,15 @@ Windows 与 Android 共用的四人日麻识别和复盘工具。支持雀魂横
 
 ## 目录与来源
 
-- `src/` 包含共享识别逻辑、Mortal 接口和 Windows 界面。
-- `android/` 包含录屏、悬浮窗和移动端界面。
-- `models/blue-river/` 包含本地训练的蓝桌牌河模型。
-- `models/mortal-s42/` 包含 [Mortal-S42](https://huggingface.co/haor/Mortal-S42) 权重、模型转换脚本和 Rust 编码器。已在 `upstream/` 收录构建编码器所需的 [Mortal](https://github.com/Equim-chan/Mortal) 源文件，提交为 0cff2b52982be5b1163aa9a62fb01f03ce91e0d2。重建编码器需要对应 Rust 工具链和链接器，应用构建直接使用预编译库。
-- `tests/` 测试包含模拟牌局、空白输入和可选本地图片测试。其余专项回归测试需要本地素材，不随版本分发。
-- 第三方声明见 [NOTICE](assets/THIRD-PARTY-NOTICES.txt)、[Mortal 授权](models/mortal-s42/LICENSE) 和 [运行库声明](assets/onnx-runtime/licenses/)。各组件保留各自授权。
-
-
+| 目录 | 用途 |
+| --- | --- |
+| [android/](android/) | Android 录屏、悬浮窗与识别频率设置 |
+| [assets/](assets/) | 牌面特征、点数字形与 ONNX 运行库 |
+| [models/](models/) | Blue-River 牌河检测与 Mortal-S42 推理模型 |
+| [src/](src/) | 手牌与副露识别、攻守分析和 Windows 界面 |
+| [tests/](tests/) | 模拟牌局、日麻计分与模型推理测试 |
+| [tools/](tools/) | 离线资源校验与 Windows 便携版打包 |
+| [training/](training/) | YOLO11n 训练样本筛选与牌河模型导出 |
 
 ## 许可与对应源码
 
