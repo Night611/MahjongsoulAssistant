@@ -1,3 +1,9 @@
+<#
+.SYNOPSIS
+    Compile the Windows client and optionally run local checks.
+.EXAMPLE
+    .\Build.ps1 -Verify -VerifyMortal -VerifyYolo
+#>
 [CmdletBinding()]
 param(
     [switch] $Verify,
