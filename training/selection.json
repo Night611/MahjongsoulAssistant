@@ -1,0 +1,125 @@
+{
+  "candidates": {
+    "train": [
+      {
+        "stem": "f001_jpg"
+      },
+      {
+        "stem": "f002_jpg"
+      },
+      {
+        "stem": "f003_jpg"
+      },
+      {
+        "stem": "f004_jpg"
+      },
+      {
+        "stem": "f005_jpg"
+      },
+      {
+        "stem": "f006_jpg"
+      },
+      {
+        "stem": "f011_jpg"
+      },
+      {
+        "stem": "f012_jpg"
+      },
+      {
+        "stem": "f020_jpg"
+      },
+      {
+        "stem": "f021_jpg"
+      },
+      {
+        "stem": "f022_jpg"
+      },
+      {
+        "stem": "f023_jpg"
+      },
+      {
+        "stem": "f025_jpg"
+      },
+      {
+        "stem": "f026_jpg"
+      },
+      {
+        "stem": "f027_jpg"
+      },
+      {
+        "stem": "f028_jpg"
+      },
+      {
+        "stem": "f029_jpg"
+      },
+      {
+        "stem": "f030_jpg"
+      },
+      {
+        "stem": "f031_jpg"
+      },
+      {
+        "stem": "f032_jpg"
+      },
+      {
+        "stem": "f033_jpg"
+      },
+      {
+        "stem": "f034_jpg"
+      },
+      {
+        "stem": "f035_jpg"
+      },
+      {
+        "stem": "f036_jpg"
+      },
+      {
+        "stem": "f037_jpg"
+      },
+      {
+        "stem": "f038_jpg"
+      },
+      {
+        "stem": "f039_jpg"
+      },
+      {
+        "stem": "f040_jpg"
+      },
+      {
+        "stem": "f041_jpg"
+      }
+    ],
+    "valid": [
+      {
+        "stem": "f007_jpg"
+      },
+      {
+        "stem": "f008_jpg"
+      },
+      {
+        "stem": "f009_jpg"
+      },
+      {
+        "stem": "f010_jpg"
+      },
+      {
+        "stem": "f015_jpg"
+      },
+      {
+        "stem": "f016_jpg"
+      },
+      {
+        "stem": "f017_jpg"
+      },
+      {
+        "stem": "f018_jpg"
+      },
+      {
+        "stem": "f019_jpg"
+      },
+      {
+        "stem": "f024_jpg"
+      }
+    ]
+  }
+}

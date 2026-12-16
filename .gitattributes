@@ -1,0 +1,11 @@
+* text=auto
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.tsv -text
+*.tsv -diff
+*.onnx binary
+*.pth binary
+*.dll binary
+*.so binary
+*.gz binary
+*.png binary
