@@ -1,4 +1,11 @@
-﻿[CmdletBinding()]
+﻿<#
+.SYNOPSIS
+    Build and verify a universal APK for ARM, ARM64, x86 and x64.
+.DESCRIPTION
+    Set RIICHI_TOOLCHAIN to use a local SDK bundle. The verified package
+    is copied to build\MahjongAssistant-Universal.apk.
+#>
+[CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release')]
     [string] $Configuration = 'Release'
