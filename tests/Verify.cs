@@ -110,10 +110,115 @@ namespace MahjongAssistant
             }
         }
 
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+        private static extern int GetWindowLong(IntPtr window, int index);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+
+        private static void CheckDiscardHints(Advice example)
+        {
+            var table = example.Table;
+            var local = DiscardHints.Rank(example, null, PlayStyle.Auto);
+            Require(local.Length == 2 && local[0].Option == example.Recommendation, "自动保留规则首选");
+            var locked = new Advice(new TableReading(table.Hand, table.Indicators,
+                new[] { new RiverTile(Seat.Self, 27, true) }, 13, 0, new int[0]));
+            var waiting = new Advice(new TableReading(table.Hand.Take(13).ToArray(), table.Indicators,
+                new RiverTile[0], -1, 0, new int[0]));
+            var open = new Advice(new TableReading(table.Hand.Take(11).ToArray(), table.Indicators,
+                new RiverTile[0], -1, 1, new[] { 27, 27, 27 }, callRestrictedKinds: new[] { 10 }));
+            var same = new Advice(new TableReading(table.Hand.Take(13).Concat(new[] { 10 }).ToArray(),
+                table.Indicators, new RiverTile[0], 13, 0, new int[0]));
+            var scores = Enumerable.Repeat(Single.NaN, MortalInput.Reach).ToArray();
+            scores[10] = 1;
+            scores[4] = .98f;
+            var masked = new MortalEvaluation(new MortalSuggestion(same.Options.Single(o => o.Face == 10), null, false, "cpu", scores));
+            var auto = DiscardHints.Rank(same, masked, PlayStyle.Auto);
+            Require(auto.Length == 2 && auto[0].Slot == 13 && auto[1].Option.Face == 4, "重复牌优先摸牌位");
+            foreach (PlayStyle style in Enum.GetValues(typeof(PlayStyle)))
+            {
+                var forced = DiscardHints.Rank(locked, null, style);
+                Require(forced.Length == 1 && forced[0].Slot == 13 && forced[0].Index == 100, "立直只显示摸切");
+                Require(DiscardHints.Rank(waiting, null, style).Length == 0, "等牌无弃牌标记");
+                var choices = DiscardHints.Rank(open, null, style);
+                Require(choices.Length == 2 && choices.All(h => h.Option.Face != 10), "鸣牌后遵守禁切");
+                var pair = DiscardHints.Rank(same, masked, style);
+                Require(pair.Length == 2 && pair.All(h => h.Slot == 13 || h.Slot == 2)
+                    && pair[0].Index >= pair[1].Index && pair[0].Index <= 100 && pair[1].Index >= 0, "只在合法动作中重排");
+            }
+
+            var threat = new Advice(new TableReading(table.Hand, table.Indicators,
+                new[] { new RiverTile(Seat.Left, 10, true) }, 13, 0, new int[0]), policy: DiscardStrategy.Automatic);
+            var tie = Enumerable.Repeat(Single.NaN, MortalInput.Reach).ToArray();
+            tie[29] = tie[10] = 1;
+            var available = new MortalEvaluation(new MortalSuggestion(threat.Options.Single(o => o.Face == 10), null, false, "cpu", tie));
+            var push = DiscardHints.Rank(threat, available, PlayStyle.Attack);
+            var fold = DiscardHints.Rank(threat, available, PlayStyle.Defense);
+            Require(push[0].Option.Face == 29 && fold[0].Option.Face == 10
+                && DiscardHints.Rank(threat, available, PlayStyle.Auto)[0].Option.Face == 10, "同分时进攻保留对子、防守打立直家现物");
+            var ready = new Advice(new TableReading(new[] { 0,1,2, 3,4,5, 9,10,11, 18,19,20, 27,28 },
+                table.Indicators, new RiverTile[0], 13, 0, new int[0]));
+            var reach = new MortalEvaluation(new MortalSuggestion(ready.Options.First(o => o.Shanten == 0), null, true,
+                "cpu", new float[MortalInput.Reach]));
+            Require(DiscardHints.Rank(ready, reach, PlayStyle.Defense).All(h => h.Riichi && h.Option.Shanten == 0),
+                "立直宣言只重排听牌弃牌");
+
+            var frame = new Pixels(BoardView.Width, BoardView.Height);
+            var view = new BoardView(frame, new Rectangle(0, 0, frame.Width, frame.Height));
+            var layout = BoardVision.LocateHand(view, 14, 13);
+            var screen = new Rectangle(80, 30, 1468, 826);
+            var fourth = layout.Badge(3, screen);
+            Require(fourth.Right < layout.Badge(4, screen).Left && fourth.Bottom == 732, "牌上标记与相邻牌分离");
+            Require(layout.Badge(13, screen).Left - layout.Badge(12, screen).Left >= 95, "独立摸牌位留空");
+            Require(layout.Badge(13, new Rectangle(0, 0, 826, 1468)).IsEmpty, "旋转后旧坐标无效");
+            for (int y = 688; y < 700; y++) for (int x = 386; x < 458; x++) frame.Data[y * frame.Width + x] = 0xffeeee;
+            Require(BoardVision.LocateHand(view, 14, 13).Badge(3, screen).Bottom < fourth.Bottom, "悬停标记跟随上移");
+            var mobile = BoardVision.LocateHand(new BoardView(new Pixels(1600, 739), new Rectangle(143, 0, 1314, 739)), 14, 13);
+            var phone = new Rectangle(0, 0, 2772, 1280);
+            var draw = mobile.Badge(13, phone);
+            Require(Math.Abs(draw.Left + draw.Width / 2 - 2064) <= 4 && draw.Bottom < 1092, "K80 横屏独立摸牌居中");
+            Console.WriteLine("牌上提示通过　合法候选、重复牌、立直、禁切、缩放与鼠标悬停。");
+        }
+
+        private static void PreviewBadges(string root, TableReading table, TileHint[] hints)
+        {
+            var frame = new Pixels(BoardView.Width, BoardView.Height);
+            var view = new BoardView(frame, new Rectangle(0, 0, frame.Width, frame.Height));
+            var layout = BoardVision.LocateHand(view, table.Hand.Length, table.DrawIndex);
+            var target = new Rectangle(-145, -646, frame.Width, frame.Height);
+            using (var result = new Bitmap(1090, 168))
+            using (var graphics = Graphics.FromImage(result))
+            using (var tile = new RecommendationTile { Size = new Size(72, 99), BackColor = AssistantUi.Decision })
+            {
+                graphics.Clear(AssistantUi.Decision);
+                for (int i = 0; i < table.Hand.Length; i++)
+                {
+                    var rect = layout.Badge(i, target);
+                    tile.SetFace(table.Hand[i]);
+                    tile.DrawToBitmap(result, new Rectangle(rect.Left + rect.Width / 2 - 36, rect.Bottom + 2, 72, 99));
+                }
+                for (int i = 0; i < hints.Length; i++)
+                {
+                    var rect = layout.Badge(hints[i].Slot, target);
+                    using (var badge = new Bitmap(rect.Width, rect.Height))
+                    {
+                        using (var paint = Graphics.FromImage(badge))
+                        {
+                            paint.Clear(AssistantUi.Decision);
+                            TileBadgeWindow.DrawBadge(paint, rect.Size, i == 0, hints[i].Label);
+                        }
+                        graphics.DrawImageUnscaled(badge, rect.Location);
+                    }
+                }
+                result.Save(Path.Combine(root, "build", "preview-badges.png"), ImageFormat.Png);
+            }
+        }
+
         private static void CheckOfflineDemo(string root, string[] args)
         {
             TableReading table = TableReading.Example(MatchLength.Unknown);
             Advice example = new Advice(table, policy: DiscardStrategy.Automatic);
+            CheckDiscardHints(example);
             Require(table.Hand.Length == 14 && table.DrawIndex == 13 && example.Recommendation != null,
                 "模拟手牌可生成建议");
             if (args.Contains("--mortal"))
@@ -122,6 +227,20 @@ namespace MahjongAssistant
                 var result = model.EvaluateAsync(example, 35000).GetAwaiter().GetResult();
                 Require(result.Suggestion != null && result.Suggestion.Discard != null
                     && example.CanDiscard(result.Suggestion.Discard.Face), "模拟牌局 Mortal " + result.Reason);
+                float[] snapshot = result.Suggestion.DiscardScores;
+                Require(snapshot != null && snapshot.Count(s => !Single.IsNaN(s)) >= 2, "保留模型合法弃牌分数");
+                var ranked = DiscardHints.Rank(example, result, PlayStyle.Auto);
+                if (args.Contains("--preview")) PreviewBadges(root, table, ranked);
+                Require(ranked.Length == 2 && ranked[0].Option == result.Suggestion.Discard
+                    && ranked[0].Option.Face != ranked[1].Option.Face, "自动模式使用模型前两名");
+                var expected = snapshot.Where(v => !Single.IsNaN(v)).OrderByDescending(v => v).Take(2);
+                Require(expected.SequenceEqual(ranked.Select(h => snapshot[h.Option.Face])), "自动排序与 S42 一致");
+                foreach (PlayStyle style in Enum.GetValues(typeof(PlayStyle)))
+                    Console.WriteLine(DiscardHints.Styles[(int)style] + "　" + DiscardHints.Summary(DiscardHints.Rank(example, result, style)));
+                var copy = (float[])snapshot.Clone();
+                var next = model.EvaluateAsync(example, 35000).GetAwaiter().GetResult();
+                Require(next.Suggestion != null && !Object.ReferenceEquals(next.Suggestion.DiscardScores, snapshot)
+                    && copy.SequenceEqual(snapshot), "模型计算缓冲区不覆盖已显示的建议");
                 Console.WriteLine("模拟牌局 Mortal 推理通过");
             }
             if (args.Contains("--yolo"))
@@ -197,6 +316,12 @@ namespace MahjongAssistant
                         "安卓 RGBA 录屏行填充解析与原图一致");
                     TableReading table = vision.Read(captured, null);
                     Require(table != null, "手机截图 " + frame.Width + " · " + vision.Feedback);
+                    var screen = new Rectangle(0, 0, screenshot.Width, screenshot.Height);
+                    var firstBadge = table.Layout.Badge(0, screen);
+                    var lastBadge = table.Layout.Badge(13, screen);
+                    Require(Math.Abs(firstBadge.Left + firstBadge.Width / 2 - 567) < 5
+                        && Math.Abs(lastBadge.Left + lastBadge.Width / 2 - 2064) < 5
+                        && lastBadge.Bottom <= 1092 && lastBadge.Bottom > 1080, "K80 实际录屏牌位映射");
                     Require(String.Join(" ", table.Hand.Select(Tiles.Code)) == "1m 1m 1m 3m 6m 7m 1p 8p 8p 2s 7s 8s 9s 6s"
                         && table.DrawIndex == 13, "手机截图手牌和摸牌 " + String.Join(" ", table.Hand.Select(Tiles.Code)));
                     Require(table.Indicators.SequenceEqual(new[] { 0 }) && Tiles.DoraAfter(table.Indicators[0]) == 1,
@@ -274,6 +399,16 @@ namespace MahjongAssistant
                     Require(grid.Rows.Count == 14 && grid.CurrentRow != null, "模型建议保留逐牌比较");
                     var tile = controls.OfType<RecommendationTile>().Single();
                     Require(tile.Visible && tile.AccessibleName == grid.CurrentRow.Cells[1].Value.ToString(), "牌面卡对应模型实际推荐");
+                    var original = tile.AccessibleName;
+                    foreach (string mode in new[] { "牌上提示", "进攻", "防守", "自动", "面板" })
+                    {
+                        var button = controls.OfType<AssistantButton>().Single(b => b.Text == mode);
+                        button.PerformClick();
+                        Application.DoEvents();
+                        Require(button.Primary && labels.Any(label => label.Text.Contains("推荐指数"))
+                            && tile.AccessibleName == grid.CurrentRow.Cells[1].Value.ToString(), "切换模式 " + mode);
+                    }
+                    Require(tile.AccessibleName == original, "切回自动恢复 S42");
                     if (preview) SaveWindowPreview(root, form, "preview-mortal.png");
                     picker.SelectedItem = "自动攻守";
                     Require(labels.All(label => !label.Text.StartsWith("Mortal-S42 ")), "手动切换回规则策略");
@@ -808,11 +943,19 @@ namespace MahjongAssistant
                             + String.Join(" | ", labels.Select(label => label.Text).Where(text => text.Length > 0)));
                 };
                 expect(11, "建议切");
+                assistant.Activate();
+                Application.DoEvents();
+                controls.OfType<Button>().Single(button => button.Text == "牌上提示").PerformClick();
+                Application.DoEvents();
+                Func<int> badgeCount = () => assistant.VisibleBadges;
+                if (TileBadgeWindow.InFront(target, assistant.Handle))
+                    Require(badgeCount() == 2, "实时显示两个推荐指数");
                 assistant.Location = new Point(replay.Left + width * 65 / 100, replay.Top + replay.Height * 40 / 100);
                 Require(!WindowCapture.CanCopyScreen(target, WindowCapture.Bounds(target)), "置顶助手和普通雀魂窗口重叠时拒绝桌面截图");
                 player.Image = offerBoard;
                 player.Refresh();
                 expect(10, "建议跳过");
+                Require(badgeCount() == 0, "鸣牌提示期间隐藏弃牌标记");
                 player.Image = calledBoard;
                 player.Refresh();
                 expect(11, "建议切");
@@ -825,6 +968,8 @@ namespace MahjongAssistant
                     System.Threading.Thread.Sleep(10);
                 }
                 Require(repeated == 0, "持续抓到同一次出牌画面时不刷新 Mortal 建议");
+                controls.OfType<Button>().Single(button => button.Text == "面板").PerformClick();
+                Require(badgeCount() == 0, "切回面板关闭标记");
             }
             Console.WriteLine("实时 Mortal 窗口回放通过　助手覆盖牌桌时，鸣牌与碰后出牌仍各发布一次。");
         }
@@ -1649,7 +1794,7 @@ namespace MahjongAssistant
                 Text = "麻将助手截图回放验证",
                 ShowInTaskbar = false,
                 StartPosition = FormStartPosition.Manual,
-                Location = new Point(workArea.X + 4, workArea.Y + 4),
+                Location = new Point(workArea.Left + (workArea.Width - width) / 2, workArea.Top + (workArea.Height - height) / 2),
                 ClientSize = new Size(width, height),
                 FormBorderStyle = FormBorderStyle.None,
                 TopMost = true,
@@ -1699,6 +1844,24 @@ namespace MahjongAssistant
                 var coveredPixel = new Point(cover.Left - bounds.Left + cover.Width / 2, cover.Top - bounds.Top + cover.Height / 2);
                 int cleanPixel;
                 using (Bitmap frame = WindowCapture.Grab(target)) cleanPixel = frame.GetPixel(coveredPixel.X, coveredPixel.Y).ToArgb() & 0xFFFFFF;
+                replay.Activate();
+                replay.BringToFront();
+                Application.DoEvents();
+                using (var badge = new TileBadgeWindow(true))
+                {
+                    var h = DiscardHints.Rank(drawn, null, PlayStyle.Auto).First();
+                    Rectangle marker = drawn.Table.Layout.Badge(h.Slot, bounds);
+                    badge.Place(marker, h.Label);
+                    badge.Refresh();
+                    Application.DoEvents();
+                    Require(badge.Bounds == marker && badge.Displayed && !badge.ContainsFocus, "牌上提示定位准确且不获取焦点");
+                    Require((GetWindowLong(badge.Handle, -20) & 0x08080020) == 0x08080020, "鼠标穿透与禁止激活");
+                    Require(DiscardHints.SameDecision(drawn.Table, read()), "牌上提示不改变截图识别");
+                    badge.HideBadge();
+                    Require(!badge.Displayed, "牌上提示可收起");
+                }
+                Console.WriteLine("牌上窗口通过　位置、焦点、鼠标穿透样式、独立抓屏与隐藏。");
+                SetWindowPos(replay.Handle, new IntPtr(-1), 0, 0, 0, 0, 3);
                 Require(WindowCapture.CanCopyScreen(target, bounds), "牌桌窗口位于最上方时可安全抓取桌面");
                 using (var overlay = new Form
                 {

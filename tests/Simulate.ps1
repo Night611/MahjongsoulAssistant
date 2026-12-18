@@ -23,7 +23,7 @@ $simulator = Join-Path $PSScriptRoot 'Simulate.cs'
 $outDir = Join-Path $root 'build\simulation'
 [void][IO.Directory]::CreateDirectory($outDir)
 $exe = Join-Path $outDir 'Simulate.exe'
-& $compiler /nologo /optimize+ /codepage:65001 /r:System.Drawing.dll /r:System.Windows.Forms.dll "/r:$standard" `
+& $compiler /nologo /optimize+ /codepage:65001 /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll "/r:$standard" `
     "/r:$runtimeSource\Microsoft.ML.OnnxRuntime.dll" "/resource:$model,MahjongAssistant.TileModel" "/resource:$scoreGlyphs,MahjongAssistant.ScoreGlyphs" `
     /target:exe "/out:$exe" /main:MahjongAssistant.Simulate @sources $simulator
 if ($LASTEXITCODE -ne 0) { throw "Simulation build failed ($LASTEXITCODE)." }
