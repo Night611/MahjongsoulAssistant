@@ -23,6 +23,9 @@ public sealed class MainActivity : Activity
     private TextView result = null!;
     private Spinner format = null!;
     private Spinner strategy = null!;
+    private Spinner displayMode = null!;
+    private Spinner playStyle = null!;
+    private AdviceDisplay? lastImage;
     private bool readingImage;
 
     protected override void OnCreate(Bundle? savedInstanceState)
@@ -51,7 +54,7 @@ public sealed class MainActivity : Activity
 
         strategy = new Spinner(this) { ContentDescription = "推荐策略" };
         var strategies = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerItem,
-            new[] { "Mortal-S42", "自动攻守" });
+            new[] { "Mortal-S42", "本地规则" });
         strategies.SetDropDownViewResource(Android.Resource.Layout.SimpleSpinnerDropDownItem);
         strategy.Adapter = strategies;
         strategy.Id = View.GenerateViewId();
@@ -59,6 +62,16 @@ public sealed class MainActivity : Activity
         page.AddView(strategy);
 
         var settings = CaptureRate.Settings(this);
+        displayMode = Choice("实时显示", new[] { "显示 · 悬浮面板", "显示 · 牌上前两名" },
+            HintSettings.Above(settings) ? 1 : 0, i => HintSettings.SetAbove(settings, i == 1));
+        playStyle = Choice("弃牌偏好", new[] { "弃牌 · 自动", "弃牌 · 进攻", "弃牌 · 防守" },
+            (int)HintSettings.Style(settings), i =>
+            {
+                HintSettings.SetStyle(settings, (PlayStyle)i);
+                if (lastImage != null) DisplayImage(lastImage);
+            });
+        page.AddView(displayMode);
+        page.AddView(playStyle);
         var intervals = new[] { CaptureRate.Default, CaptureRate.Slow, CaptureRate.Fast };
         var rate = new Spinner(this) { ContentDescription = "读牌间隔" };
         var rates = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerItem,
@@ -105,6 +118,28 @@ public sealed class MainActivity : Activity
     {
         base.OnResume();
         status.Text = CaptureService.Status;
+        var settings = CaptureRate.Settings(this);
+        displayMode.SetSelection(HintSettings.Above(settings) ? 1 : 0);
+        playStyle.SetSelection((int)HintSettings.Style(settings));
+    }
+
+    private Spinner Choice(string name, string[] values, int selected, Action<int> change)
+    {
+        var picker = new Spinner(this) { ContentDescription = name };
+        var adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerItem, values);
+        adapter.SetDropDownViewResource(Android.Resource.Layout.SimpleSpinnerDropDownItem);
+        picker.Adapter = adapter;
+        picker.SetSelection(selected);
+        picker.ItemSelected += (_, e) => change(e.Position);
+        return picker;
+    }
+
+    private void DisplayImage(AdviceDisplay image)
+    {
+        var advice = image.WithStyle(HintSettings.Style(CaptureRate.Settings(this)));
+        lastImage = advice;
+        result.Text = String.Join("\n", advice.Title, advice.Summary,
+            advice.Notice == null ? advice.Progress : advice.Notice + "\n" + advice.Progress, "", advice.Details);
     }
 
     private void AddAction(LinearLayout row, string label, Action action)
@@ -170,8 +205,7 @@ public sealed class MainActivity : Activity
                 return analysis.AnalyzeImage(stream);
             });
             if (IsDestroyed) return;
-            result.Text = String.Join("\n", advice.Title, advice.Summary,
-                advice.Notice == null ? advice.Progress : advice.Notice + "\n" + advice.Progress, "", advice.Details);
+            DisplayImage(advice);
             status.Text = open == null ? "示例牌局 · 模拟手牌" : "截图分析完成";
         }
         catch (Exception error)

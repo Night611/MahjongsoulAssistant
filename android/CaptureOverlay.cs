@@ -20,6 +20,14 @@ internal sealed class CaptureOverlay : IDisposable
     private readonly TextView progress;
     private readonly TextView details;
     private readonly ScrollView comparison;
+    private readonly ISharedPreferences settings;
+    private readonly TextView displayButton, styleButton;
+    private readonly TileBadgeView[] badges;
+    private readonly System.Drawing.Rectangle screenBounds;
+    private AdviceDisplay? current;
+    private TableReading? observed;
+    private bool above;
+    private bool badgeFailure;
     private readonly int dragThreshold;
     private bool attached;
     private bool dragging;
@@ -46,9 +54,12 @@ internal sealed class CaptureOverlay : IDisposable
     internal CaptureOverlay(Context context, Action stop)
     {
         windows = context.GetSystemService(Context.WindowService)!.JavaCast<IWindowManager>();
+        settings = CaptureRate.Settings(context);
+        badges = new[] { new TileBadgeView(context, windows, true), new TileBadgeView(context, windows, false) };
         int inset = MobileStyle.Dp(context, 10);
         dragThreshold = MobileStyle.Dp(context, 8);
         var screen = ScreenSize(context);
+        screenBounds = new System.Drawing.Rectangle(0, 0, screen.Width, screen.Height);
         int width = Math.Min(screen.Width - 2 * inset, Math.Clamp(screen.Width / 3,
             MobileStyle.Dp(context, 215), MobileStyle.Dp(context, 285)));
         layout = new WindowManagerLayoutParams(width, ViewGroup.LayoutParams.WrapContent,
@@ -74,6 +85,26 @@ internal sealed class CaptureOverlay : IDisposable
         close.Click += (_, _) => stop();
         top.AddView(close, MobileStyle.Dp(context, 44), MobileStyle.Dp(context, 42));
         card.AddView(top);
+        var controls = new LinearLayout(context) { Orientation = Orientation.Horizontal };
+        displayButton = OverlayText(context, "", 13, MobileStyle.Accent);
+        styleButton = OverlayText(context, "", 13, MobileStyle.Accent);
+        foreach (var button in new[] { displayButton, styleButton })
+        {
+            button.Gravity = GravityFlags.Center;
+            controls.AddView(button, new LinearLayout.LayoutParams(0, MobileStyle.Dp(context, 36), 1));
+        }
+        displayButton.Click += (_, _) =>
+        {
+            HintSettings.SetAbove(settings, !above);
+            badgeFailure = false;
+            Observe(observed);
+        };
+        styleButton.Click += (_, _) =>
+        {
+            HintSettings.SetStyle(settings, (PlayStyle)(((int)HintSettings.Style(settings) + 1) % DiscardHints.Styles.Length));
+            Observe(observed);
+        };
+        card.AddView(controls);
         summary = OverlayText(context, "", 15, MobileStyle.Ink);
         card.AddView(summary);
         notice = OverlayText(context, "", 13, MobileStyle.Ink);
@@ -95,6 +126,7 @@ internal sealed class CaptureOverlay : IDisposable
             bool expand = comparison.Visibility != ViewStates.Visible;
             comparison.Visibility = expand ? ViewStates.Visible : ViewStates.Gone;
             progress.SetMaxLines(expand ? 6 : 2);
+            RefreshBadges();
         };
     }
 
@@ -106,27 +138,82 @@ internal sealed class CaptureOverlay : IDisposable
         return label;
     }
 
-    internal void Show(AdviceDisplay advice)
+    internal void Show(AdviceDisplay advice, TableReading? latest)
     {
-        title.Text = advice.Title;
+        observed = latest;
+        above = HintSettings.Above(settings);
+        current = advice = advice.WithStyle(HintSettings.Style(settings));
+        styleButton.Text = "弃牌 · " + DiscardHints.Styles[(int)advice.Style] + " ↻";
         summary.Text = advice.Summary;
         progress.Text = advice.Progress;
         details.Text = advice.Details;
         adviceNotice = advice.Notice;
         UpdateNotice();
         comparison.ScrollTo(0, 0);
+        RefreshBadges();
         if (attached) return;
         windows.AddView(card, layout);
         attached = true;
     }
 
-    internal void SetVisible(bool visible) => card.Visibility = visible ? ViewStates.Visible : ViewStates.Gone;
+    internal void Observe(TableReading? table)
+    {
+        observed = table;
+        if (current != null && (HintSettings.Above(settings) != above || HintSettings.Style(settings) != current.Style))
+            Show(current, table);
+        else RefreshBadges();
+    }
+
+    private void RefreshBadges()
+    {
+        bool shown = false;
+        bool pending = current != null && !DiscardHints.SameDecision(current.Original.Table, observed);
+        bool active = above && card.Visibility == ViewStates.Visible && captureNotice == null && !pending
+            && current != null && current.Hints.Length > 0 && observed?.Layout != null;
+        try
+        {
+            for (int i = 0; i < badges.Length; i++)
+            {
+                if (!active || badgeFailure || i >= current!.Hints.Length) { badges[i].HideBadge(); continue; }
+                var hint = current.Hints[i];
+                var bounds = observed!.Layout.Badge(hint.Slot, screenBounds);
+                badges[i].Place(bounds, hint.Label);
+                shown |= !bounds.IsEmpty;
+            }
+        }
+        catch (Exception error)
+        {
+            // Keep the original panel usable if the device denies extra overlay windows.
+            Android.Util.Log.Warn("日麻助手", error.Message);
+            badgeFailure = true;
+            foreach (var badge in badges) badge.HideBadge();
+            shown = false;
+        }
+        bool compact = above && (shown || pending) && comparison.Visibility != ViewStates.Visible;
+        summary.Visibility = progress.Visibility = compact ? ViewStates.Gone : ViewStates.Visible;
+        string mode = !above ? "显示 · 面板 ↻" : active && !shown ? "牌上 · 暂用面板" : "显示 · 牌上 ↻";
+        if (displayButton.Text != mode) displayButton.Text = mode;
+        if (current == null) return;
+        string heading = compact && pending
+            ? (observed != null && !observed.CanDiscard && observed.Offer == null ? "等待摸牌" : "等待读牌")
+            : compact && current.Evaluation?.Suggestion != null ? "S42 · " + current.Title.Replace("建议", "")
+            : current.Title;
+        if (title.Text != heading) title.Text = heading;
+    }
+
+    internal void SetVisible(bool visible)
+    {
+        card.Visibility = visible ? ViewStates.Visible : ViewStates.Gone;
+        observed = null;
+        RefreshBadges();
+    }
 
     internal void SetCaptureNotice(string? message)
     {
         if (captureNotice == message) return;
         captureNotice = message;
         UpdateNotice();
+        RefreshBadges();
     }
 
     private void UpdateNotice()
@@ -167,6 +254,7 @@ internal sealed class CaptureOverlay : IDisposable
 
     public void Dispose()
     {
+        foreach (var badge in badges) badge.Detach();
         if (!attached) return;
         windows.RemoveViewImmediate(card);
         attached = false;

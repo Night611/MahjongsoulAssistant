@@ -4,4 +4,6 @@
 
 [CaptureRate.cs](CaptureRate.cs) 保存读取间隔。默认 600 毫秒，快速 230 毫秒，慢速 1000 毫秒。间隔越长，画面更新后可能需要等待更久才能看到建议。
 
+[TileBadgeView.cs](TileBadgeView.cs) 在手牌上方显示首选和次选，并保存显示方式与弃牌偏好。两端使用相同的[排序与定位](../src/DiscardHints.cs)。
+
 [构建通用 APK](../README.md#android)

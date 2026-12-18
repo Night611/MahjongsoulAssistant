@@ -114,14 +114,18 @@ internal sealed class MobileAnalysis : IDisposable
     }
 }
 
-internal sealed record AdviceDisplay(string Title, string Summary, string Progress, string Details, string? Notice)
+internal sealed record AdviceDisplay(string Title, string Summary, string Progress, string Details, string? Notice,
+    Advice Original, MortalEvaluation? Evaluation, PlayStyle Style, TileHint[] Hints)
 {
-    internal static AdviceDisplay From(Advice advice, MortalEvaluation? evaluation)
+    internal AdviceDisplay WithStyle(PlayStyle style) => Style == style ? this : From(Original, Evaluation, style);
+
+    internal static AdviceDisplay From(Advice advice, MortalEvaluation? evaluation, PlayStyle style = PlayStyle.Auto)
     {
         TableReading table = advice.Table;
         MortalSuggestion? suggestion = evaluation?.Suggestion;
         CallChoice? call = suggestion == null ? advice.Call?.Recommendation : suggestion.Call;
-        DiscardOption? cut = call != null ? call.Discard : suggestion == null ? advice.Recommendation : suggestion.Discard;
+        var hints = DiscardHints.Rank(advice, evaluation, style);
+        DiscardOption? cut = call != null ? call.Discard : hints.FirstOrDefault()?.Option;
         string title = call != null ? "建议" + call.Name
             : cut != null ? (suggestion?.Riichi == true ? "建议立直 · 切 " : "建议切 ") + Tiles.Name(cut.Face)
             : advice.Completed?.Tsumo != null ? "可自摸" : advice.Completed?.Uncertain == true ? "待确认役种"
@@ -129,8 +133,10 @@ internal sealed record AdviceDisplay(string Title, string Summary, string Progre
         int shanten = call?.Shanten ?? cut?.Shanten ?? advice.Shanten;
         string risk = cut == null ? "" : "   放铳估算 " + Risk(advice.DiscardRiskFor(cut, advice.Policy).Probability);
         string? notice = suggestion == null && evaluation?.Reason is string reason ? "Mortal-S42 · " + reason : null;
-        string source = notice != null ? "临时自动攻守" : evaluation != null ? "Mortal-S42" : "自动攻守";
+        string source = suggestion != null ? "Mortal-S42" : notice != null ? "临时规则" : "本地规则";
+        if (style != PlayStyle.Auto && hints.Length > 0) source += " · " + DiscardHints.Styles[(int)style];
         string summary = source + "  ·  " + (shanten == 0 ? "听牌" : shanten < 0 ? "已成形" : shanten + " 向听") + risk;
+        if (hints.Length > 0) summary += "\n" + DiscardHints.Summary(hints);
         Draw[] effective = call?.Draws ?? cut?.Draws ?? advice.WaitingDraws;
         string progress = effective.Length > 0 ? "进张  " + String.Join("  ", effective.Select(draw => Tiles.Name(draw.Kind) + "×" + draw.Unseen))
             : (suggestion == null ? advice.Call?.PassReason : null) ?? (shanten < 0 ? "" : "当前没有可确认的进张");
@@ -144,7 +150,8 @@ internal sealed record AdviceDisplay(string Title, string Summary, string Progre
         string rows = String.Join("\n", advice.Options.Select(option => Tiles.Name(option.Face) + "  ·  放铳 "
             + Risk(advice.DiscardRiskFor(option, advice.Policy).Probability)
             + (table.CanDiscard && advice.CanDiscard(option.Face) ? "   " + option.Shanten + " 向听  ·  " + option.Unseen + " 张进张" : "")));
-        return new AdviceDisplay(title, summary, progress, doras + "\n" + tableStatus + "\n\n" + candidates + rows, notice);
+        return new AdviceDisplay(title, summary, progress, doras + "\n" + tableStatus + "\n\n" + candidates + rows, notice,
+            advice, evaluation, style, hints);
     }
 
     private static string Risk(double probability) => probability.ToString(probability is > 0 and < .001 ? "0.00%" : "0.0%", CultureInfo.InvariantCulture);

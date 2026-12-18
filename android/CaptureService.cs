@@ -43,6 +43,7 @@ public sealed class CaptureService : Service
     private ImageReader? reader;
     private Context? overlayContext;
     private CaptureOverlay? overlay;
+    private TableReading? latestFrame;
     private MobileAnalysis? analysis;
     private Task? frameRead;
     private Pixels? pixels;
@@ -172,6 +173,7 @@ public sealed class CaptureService : Service
             CloseReader();
             reader = next;
             streamVersion++;
+            ui?.Post(() => { latestFrame = null; overlay?.Observe(null); });
             CancelDecision();
             analysis?.ResetTurn();
             lastFrameAt = lastReadableAt = SystemClock.ElapsedRealtime();
@@ -292,6 +294,12 @@ public sealed class CaptureService : Service
         {
             bool wasActing = current.CanAct;
             Advice? advice = current.AcceptFrame(table, length);
+            ui?.Post(() =>
+            {
+                if (version != Volatile.Read(ref streamVersion) || Volatile.Read(ref stopped) != 0) return;
+                latestFrame = table;
+                overlay?.Observe(table);
+            });
             long now = SystemClock.ElapsedRealtime();
             // Bring forward the one queued poll for a changed hand or call prompt.
             // The recognizer still needs two matching frames before it can act.
@@ -352,7 +360,7 @@ public sealed class CaptureService : Service
                 overlay ??= new CaptureOverlay(overlayContext!, StopSelf);
                 Interlocked.CompareExchange(ref captureNotice, null, Rechecking);
                 overlay.SetCaptureNotice(Volatile.Read(ref captureNotice));
-                overlay.Show(view);
+                overlay.Show(view, latestFrame);
             }
             catch (Exception error) { FailOverlay(error); }
         });
@@ -398,7 +406,7 @@ public sealed class CaptureService : Service
         lastFrameAt = lastReadableAt = SystemClock.ElapsedRealtime();
         captureRetried = false;
         SetCaptureNotice(null);
-        ui?.Post(() => overlay?.SetVisible(visible));
+        ui?.Post(() => { latestFrame = null; overlay?.SetVisible(visible); });
     }
 
     private void FailOverlay(Exception error)
