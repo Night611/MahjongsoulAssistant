@@ -193,7 +193,16 @@ namespace MahjongAssistant
                         tile = Choose(payload, 1, candidate => candidate < MortalInput.Reach && input.Allows(candidate), run);
                     else if (action == MortalInput.Kan && advice.Table.CanDiscard)
                         tile = Choose(payload, 2, candidate => Array.IndexOf(input.KanTiles, candidate) >= 0, run);
-                    return input.Resolve(advice, action, tile, "cpu");
+                    // The ONNX buffers are reused. Keep the final discard mask (stage 1
+                    // after declaring riichi), never the call or kan-selection scores.
+                    float[] discards = null;
+                    if (action >= 0 && action <= MortalInput.Reach)
+                    {
+                        discards = new float[MortalInput.Reach];
+                        for (int i = 0; i < discards.Length; i++)
+                            discards[i] = mask[i] == 0 ? Single.NaN : scores[i];
+                    }
+                    return input.Resolve(advice, action, tile, "cpu", discards);
                 }
             }
 

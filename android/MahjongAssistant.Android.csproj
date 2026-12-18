@@ -6,8 +6,8 @@
     <ApplicationId>local.riichi.assistant</ApplicationId>
     <ApplicationTitle>日麻助手</ApplicationTitle>
     <RootNamespace>MahjongAssistant.Mobile</RootNamespace>
-    <ApplicationVersion>15</ApplicationVersion>
-    <ApplicationDisplayVersion>0.13.2</ApplicationDisplayVersion>
+    <ApplicationVersion>16</ApplicationVersion>
+    <ApplicationDisplayVersion>0.14.0</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64;android-arm;android-x64;android-x86</RuntimeIdentifiers>
     <UseDefaultPublishRuntimeIdentifier>false</UseDefaultPublishRuntimeIdentifier>
     <AndroidCreatePackagePerAbi>false</AndroidCreatePackagePerAbi>
@@ -17,7 +17,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.23.2" />
-    <Compile Include="../src/CallAdvisor.cs;../src/CallVision.cs;../src/DiscardStrategy.cs;../src/DrawProjection.cs;../src/Mahjong.cs;../src/MatchPosition.cs;../src/MeldReading.cs;../src/MortalAdvisor.cs;../src/MortalInput.cs;../src/OpponentModel.cs;../src/Rivers.cs;../src/ScoreReading.cs;../src/TurnTracking.cs;../src/Vision.cs;../src/YakuPlanner.cs;../src/YakuRules.cs;../src/YoloRiverDetector.cs" Link="Analysis/%(Filename)%(Extension)" />
+    <Compile Include="../src/DiscardHints.cs;../src/CallAdvisor.cs;../src/CallVision.cs;../src/DiscardStrategy.cs;../src/DrawProjection.cs;../src/Mahjong.cs;../src/MatchPosition.cs;../src/MeldReading.cs;../src/MortalAdvisor.cs;../src/MortalInput.cs;../src/OpponentModel.cs;../src/Rivers.cs;../src/ScoreReading.cs;../src/TurnTracking.cs;../src/Vision.cs;../src/YakuPlanner.cs;../src/YakuRules.cs;../src/YoloRiverDetector.cs" Link="Analysis/%(Filename)%(Extension)" />
     <EmbeddedResource Include="../assets/tile-model.tsv" LogicalName="MahjongAssistant.TileModel" />
     <EmbeddedResource Include="../assets/score-glyphs.tsv" LogicalName="MahjongAssistant.ScoreGlyphs" />
     <AndroidAsset Include="../models/blue-river/blue-river.onnx" Link="blue-river.onnx" />

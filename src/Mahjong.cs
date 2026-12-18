@@ -141,6 +141,33 @@ namespace MahjongAssistant
         }
     }
 
+    internal sealed class VisibleMeld
+    {
+        internal readonly MeldGroup Shape;
+        internal readonly int[] Faces;
+        internal readonly int CalledIndex;
+
+        internal VisibleMeld(MeldGroup shape, int[] faces, int calledIndex)
+        {
+            Shape = shape;
+            Faces = faces;
+            CalledIndex = calledIndex;
+        }
+
+        internal int[] Restrictions()
+        {
+            if (Shape.Size != 3 || CalledIndex < 0) return null;
+            var used = Faces.Where((face, index) => index != CalledIndex).ToArray();
+            return Tiles.CallRestrictions(Faces[CalledIndex], used[0], used[1]);
+        }
+    }
+
+    // The rules-only simulator has no dependency on screen capture or inference.
+    internal interface IHandLayout
+    {
+        Rectangle Badge(int slot, Rectangle target);
+    }
+
     internal sealed class TableReading
     {
         internal readonly int[] Hand;
@@ -163,6 +190,7 @@ namespace MahjongAssistant
         internal readonly MatchLength DetectedLength;
         internal readonly int Remaining;
 
+        internal readonly IHandLayout Layout;
         internal bool CanDiscard { get { return Hand.Length + 3 * MeldCount == 14; } }
         internal bool Closed { get { return FixedGroups == null ? MeldCount == 0 : FixedGroups.All(group => !group.Open); } }
 
@@ -170,8 +198,9 @@ namespace MahjongAssistant
             bool usesYoloRiver = false, int[] callRestrictedKinds = null, CallOffer offer = null, int[] openTriplets = null,
             int roundWind = -1, int seatWind = -1, MeldGroup[] fixedGroups = null, int[] opponentMeldCounts = null,
             bool[] riichiSeats = null, MatchPosition match = null, MatchLength detectedLength = MatchLength.Unknown,
-            int remaining = -1, VisibleMeld[][] opponentMelds = null, bool completeMeldReading = true)
+            int remaining = -1, VisibleMeld[][] opponentMelds = null, bool completeMeldReading = true, IHandLayout layout = null)
         {
+            Layout = layout;
             Hand = hand;
             Indicators = indicators;
             River = river;
@@ -211,7 +240,7 @@ namespace MahjongAssistant
                 Match.InitialDealerSeatIndex, Match.Scores, Match.Deposits, length, Match.HonbaKnown);
             return new TableReading(Hand, Indicators, River, DrawIndex, MeldCount, MeldTiles, UsesYoloRiver,
                 CallRestrictedKinds, Offer, OpenTriplets, RoundWind, SeatWind, FixedGroups, OpponentMeldCounts, RiichiSeats,
-                match, DetectedLength, Remaining, OpponentMelds, FixedGroups != null);
+                match, DetectedLength, Remaining, OpponentMelds, FixedGroups != null, Layout);
         }
     }
 

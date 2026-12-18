@@ -16,13 +16,15 @@ namespace MahjongAssistant
         internal readonly CallChoice Call;
         internal readonly bool Riichi;
         internal readonly string Device;
+        internal readonly float[] DiscardScores;
 
-        internal MortalSuggestion(DiscardOption discard, CallChoice call, bool riichi, string device)
+        internal MortalSuggestion(DiscardOption discard, CallChoice call, bool riichi, string device, float[] discardScores = null)
         {
             Discard = discard;
             Call = call;
             Riichi = riichi;
             Device = device;
+            DiscardScores = discardScores;
         }
     }
 
@@ -175,7 +177,7 @@ namespace MahjongAssistant
             return face >= Tiles.Kinds ? code + "r" : code;
         }
 
-        internal MortalSuggestion Resolve(Advice advice, int action, int tile, string device)
+        internal MortalSuggestion Resolve(Advice advice, int action, int tile, string device, float[] discardScores = null)
         {
             if (!actions.Contains(action) || (device != "cuda" && device != "cpu")) return null;
             if (action <= Reach)
@@ -184,7 +186,7 @@ namespace MahjongAssistant
                 if (face < 0 || face >= Reach || !actions.Contains(face)) return null;
                 DiscardOption discard = advice.Options.FirstOrDefault(option => option.Face == face);
                 if (discard == null || (action == Reach && discard.Shanten != 0)) return null;
-                return new MortalSuggestion(discard, null, action == Reach, device);
+                return new MortalSuggestion(discard, null, action == Reach, device, discardScores);
             }
             CallChoice[] available;
             if (!calls.TryGetValue(action, out available)) return null;

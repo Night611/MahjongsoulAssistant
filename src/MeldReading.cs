@@ -5,27 +5,6 @@ using System.Linq;
 
 namespace MahjongAssistant
 {
-    internal sealed class VisibleMeld
-    {
-        internal readonly MeldGroup Shape;
-        internal readonly int[] Faces;
-        internal readonly int CalledIndex;
-
-        internal VisibleMeld(MeldGroup shape, int[] faces, int calledIndex)
-        {
-            Shape = shape;
-            Faces = faces;
-            CalledIndex = calledIndex;
-        }
-
-        internal int[] Restrictions()
-        {
-            if (Shape.Size != 3 || CalledIndex < 0) return null;
-            var used = Faces.Where((face, index) => index != CalledIndex).ToArray();
-            return Tiles.CallRestrictions(Faces[CalledIndex], used[0], used[1]);
-        }
-    }
-
     internal sealed class MeldReading
     {
         private const int OpponentWidth = 775;

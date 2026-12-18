@@ -535,7 +535,20 @@ namespace MahjongAssistant
                 usesYolo, groups != null && groups.Length > 0 ? ownMelds[ownMelds.Length - 1].Restrictions() : null, offer, triplets,
                 roundWind, seatWind, groups, opponentCounts,
                 match: ScoreReading.Read(board, hud, roundWind, seatWind, detectedLength), detectedLength: detectedLength,
-                remaining: ScoreReading.ReadRemaining(board, hud != board), opponentMelds: opponentMelds, completeMeldReading: groups != null);
+                remaining: ScoreReading.ReadRemaining(board, hud != board), opponentMelds: opponentMelds, completeMeldReading: groups != null,
+                layout: LocateHand(board, hand.Count, draw));
+        }
+
+        internal static HandLayout LocateHand(BoardView board, int count, int draw)
+        {
+            var anchors = new Point[count];
+            for (int i = 0; i < count; i++)
+            {
+                int left = HandStart + (int)Math.Round(i * HandPitch) + (i == draw ? DrawGap : 0);
+                bool raised = PaperEdges(board, left + 5, left + 65, 689, 698) >= 2;
+                anchors[i] = new Point(left + 36, raised ? 679 : 704);
+            }
+            return new HandLayout(board, anchors, HandPitch);
         }
 
         private static VisibleMeld[] VerifyMelds(IEnumerable<VisibleMeld> candidates, List<int> visible)
