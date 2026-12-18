@@ -3,6 +3,7 @@
 | 功能 | 代码入口 |
 | --- | --- |
 | 窗口采集与界面 | [WindowCapture](WindowCapture.cs)、[AssistantForm](AssistantForm.cs) |
+| 牌上标记与手动攻防 | [TileBadgeWindow](TileBadgeWindow.cs)、[DiscardHints](DiscardHints.cs) |
 | 牌桌与副露识别 | [Vision](Vision.cs)、[MeldReading](MeldReading.cs) |
 | 牌河与点数读取 | [YoloRiverDetector](YoloRiverDetector.cs)、[ScoreReading](ScoreReading.cs) |
 | 出牌建议与对手分析 | [DiscardStrategy](DiscardStrategy.cs)、[OpponentModel](OpponentModel.cs) |

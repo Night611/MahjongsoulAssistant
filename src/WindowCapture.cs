@@ -159,6 +159,7 @@ namespace MahjongAssistant
             {
                 if (!visited.Add(front)) return false;
                 if (!IsWindowVisible(front) || IsIconic(front)) continue;
+                if (TileBadgeWindow.ExcludedFromCapture(front)) continue;
                 Rect blocked;
                 if (!GetWindowRect(front, out blocked)) return false;
                 if (bounds.IntersectsWith(Rectangle.FromLTRB(blocked.Left, blocked.Top, blocked.Right, blocked.Bottom))

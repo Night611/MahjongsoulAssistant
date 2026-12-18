@@ -55,6 +55,14 @@ namespace MahjongAssistant
         private DiscardOption displayDiscard;
         private int recommendedRow = -1;
         private TableReading latestLiveTable;
+        private TableReading badgeFrame;
+        private MortalEvaluation shownEvaluation;
+        private PlayStyle playStyle;
+        private bool showBadges;
+        private TileHint[] hints = DiscardHints.Empty;
+        private readonly TileBadgeWindow[] badges = { new TileBadgeWindow(true), new TileBadgeWindow(false) };
+        private readonly AssistantButton[] displayButtons = new AssistantButton[2];
+        private readonly AssistantButton[] styleButtons = new AssistantButton[3];
         private Advice latestAdvice;
         private string adviceSource;
         private string readoutText;
@@ -84,7 +92,7 @@ namespace MahjongAssistant
             TopMost = true;
 
             layout = MakeLayout(1, 7, new Padding(13, 11, 13, 12));
-            AddRows(layout, 36, 37, 0, 0, 0, -1, 0);
+            AddRows(layout, 36, 73, 0, 0, 0, -1, 0);
             Controls.Add(layout);
 
             var source = MakeLayout(3, 1);
@@ -162,7 +170,11 @@ namespace MahjongAssistant
                 Anchor = AnchorStyles.Left, Margin = new Padding(3, 0, 0, 5) };
             pin.CheckedChanged += (_, __) => TopMost = pin.Checked;
             toolbar.Controls.Add(pin, 6, 0);
-            layout.Controls.Add(toolbar, 0, 1);
+            var controls = MakeLayout(1, 2);
+            AddRows(controls, 37, -1);
+            controls.Controls.Add(toolbar, 0, 0);
+            controls.Controls.Add(HintControls(), 0, 1);
+            layout.Controls.Add(controls, 0, 1);
 
             readout = MakeLayout(2, 1, new Padding(2, 0, 2, 4));
             readout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 15));
@@ -231,7 +243,6 @@ namespace MahjongAssistant
                 QueueTextLayout();
                 if (MortalSelected) mortal.WarmUp();
             };
-            FormClosed += (_, __) => { StopLive(); timer.Dispose(); };
             RefreshWindows();
         }
 
@@ -311,6 +322,79 @@ namespace MahjongAssistant
             };
             button.Click += handler;
             return button;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && !IsDisposed)
+            {
+                generation++;
+                timer.Stop();
+                timer.Dispose();
+                foreach (var badge in badges) badge.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        private Control HintControls()
+        {
+            var row = MakeLayout(8, 1);
+            foreach (int width in new[] { 41, 70, 88, -1, 41, 67, 67, 67 })
+                row.ColumnStyles.Add(width < 0 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.Absolute, width));
+            row.Controls.Add(Caption("显示"), 0, 0);
+            row.Controls.Add(Caption("弃牌"), 4, 0);
+            for (int i = 0; i < displayButtons.Length; i++)
+            {
+                bool above = i == 1;
+                displayButtons[i] = Action(above ? "牌上提示" : "面板", (_, __) =>
+                {
+                    showBadges = above;
+                    SelectButton(displayButtons, above ? 1 : 0);
+                    RefreshBadges();
+                });
+                row.Controls.Add(displayButtons[i], i + 1, 0);
+            }
+            for (int i = 0; i < styleButtons.Length; i++)
+            {
+                int index = i;
+                styleButtons[i] = Action(DiscardHints.Styles[i], (_, __) =>
+                {
+                    playStyle = (PlayStyle)index;
+                    SelectButton(styleButtons, index);
+                    if (advice != null && advice == latestAdvice)
+                        ShowAdvice(advice, adviceSource, shownEvaluation);
+                });
+                row.Controls.Add(styleButtons[i], i + 5, 0);
+            }
+            SelectButton(displayButtons, 0);
+            SelectButton(styleButtons, 0);
+            return row;
+        }
+
+        private static void SelectButton(AssistantButton[] buttons, int index)
+        {
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                buttons[i].Primary = i == index;
+                buttons[i].AccessibleDescription = i == index ? "已选择" : "";
+                buttons[i].Invalidate();
+            }
+        }
+
+        internal int VisibleBadges { get { return badges.Count(b => b.Displayed); } }
+
+        private void RefreshBadges()
+        {
+            var game = windows.SelectedItem as GameWindow;
+            bool show = showBadges && timer.Enabled && advice != null && advice == latestAdvice
+                && badgeFrame != null && badgeFrame.Layout != null && DiscardHints.SameDecision(advice.Table, badgeFrame)
+                && TileBadgeWindow.InFront(game, Handle);
+            Rectangle area = show ? WindowCapture.Bounds(game) : Rectangle.Empty;
+            for (int i = 0; i < badges.Length; i++)
+            {
+                if (area.IsEmpty || i >= hints.Length) badges[i].HideBadge();
+                else badges[i].Place(badgeFrame.Layout.Badge(hints[i].Slot, area), hints[i].Label);
+            }
         }
 
         private void SetupGrid()
@@ -436,6 +520,8 @@ namespace MahjongAssistant
         {
             generation++;
             latestLiveTable = null;
+            badgeFrame = null;
+            foreach (var badge in badges) badge.HideBadge();
             timer.Stop();
             play.Text = "开始实时";
         }
@@ -472,10 +558,12 @@ namespace MahjongAssistant
                 });
                 if (activeGeneration != generation || IsDisposed) return;
                 if (observed != null) latestLiveTable = observed;
+                badgeFrame = observed;
                 if (newMatch && manualLength == ManualMatchLength) SelectAutomaticLength();
                 ShowDetectedLength(activeLengths.Length, sawModeFrame || !unreadable || activeVision.DetectedLength != MatchLength.Unknown);
                 if (update != null) PresentLive(WithSelectedPolicy(update));
                 else UpdateReadout(!unreadable, activeVision.UnsteadyArea);
+                RefreshBadges();
             }
             catch (Exception)
             {
@@ -484,6 +572,8 @@ namespace MahjongAssistant
                 if (activeGeneration == generation && !IsDisposed)
                 {
                     ShowDetectedLength(activeLengths.Length, sawModeFrame);
+                    badgeFrame = null;
+                    RefreshBadges();
                     UpdateReadout(false);
                 }
             }
@@ -654,7 +744,7 @@ namespace MahjongAssistant
         {
             if (MortalSelected) mortal.WarmUp();
             Advice current = latestAdvice ?? advice;
-            if (current != null && (!timer.Enabled || SameDecision(current.Table, latestLiveTable)))
+            if (current != null && (!timer.Enabled || DiscardHints.SameDecision(current.Table, latestLiveTable)))
                 await PresentAsync(WithSelectedPolicy(current), adviceSource, timer.Enabled);
         }
 
@@ -664,6 +754,7 @@ namespace MahjongAssistant
         {
             latestAdvice = current;
             adviceSource = source;
+            RefreshBadges();
             int version = ++presentation;
             int activeGeneration = generation;
             bool useMortal = MortalSelected;
@@ -678,18 +769,8 @@ namespace MahjongAssistant
                 }
             }
             if (IsDisposed || version != presentation || activeGeneration != generation || useMortal != MortalSelected
-                || (live && !SameDecision(current.Table, latestLiveTable))) return;
+                || (live && !DiscardHints.SameDecision(current.Table, latestLiveTable))) return;
             ShowAdvice(current, source, evaluation);
-        }
-
-        private static bool SameDecision(TableReading first, TableReading second)
-        {
-            if (second == null || first.CanDiscard != second.CanDiscard || first.MeldCount != second.MeldCount
-                || first.DrawIndex != second.DrawIndex || !first.Hand.SequenceEqual(second.Hand)
-                || !first.MeldTiles.SequenceEqual(second.MeldTiles) || !first.Indicators.SequenceEqual(second.Indicators)) return false;
-            if (first.Match != null && second.Match != null && (first.Match.ScheduledHand != second.Match.ScheduledHand
-                || first.Match.Honba != second.Match.Honba || first.Match.DealerSeatIndex != second.Match.DealerSeatIndex)) return false;
-            return CallOffer.Same(first.Offer, second.Offer);
         }
 
         private Advice WithSelectedPolicy(Advice current)
@@ -718,6 +799,9 @@ namespace MahjongAssistant
             if (advice != null) grid.Rows.Clear();
             advice = null;
             latestAdvice = null;
+            shownEvaluation = null;
+            hints = DiscardHints.Empty;
+            RefreshBadges();
             mortalSuggestion = null;
             displayDiscard = null;
             recommendedRow = -1;
@@ -739,17 +823,20 @@ namespace MahjongAssistant
             latestAdvice = current;
             adviceSource = source;
             mortalSuggestion = evaluation == null ? null : evaluation.Suggestion;
+            shownEvaluation = evaluation;
+            hints = DiscardHints.Rank(current, evaluation, playStyle);
             recommendedRow = -1;
             grid.Rows.Clear();
             TableReading table = current.Table;
-            DiscardOption recommendation = mortalSuggestion == null ? current.Recommendation : mortalSuggestion.Discard;
+            DiscardOption recommendation = hints.Length == 0 ? null : hints[0].Option;
             displayDiscard = recommendation;
             bool showingCall = current.Call != null && (mortalSuggestion == null || mortalSuggestion.Call != null);
             OpponentModel opponents = current.OpponentsFor(current.Policy);
             string[] threats = Advice.OpponentNames.Where((name, i) => current.Riichi[i]).ToArray();
             string threatStatus = threats.Length > 0 ? String.Join("、", threats) + "立直  ·  " : "";
             string sourceText = mortalSuggestion != null ? "Mortal-S42 " + (mortalSuggestion.Device == "cuda" ? "GPU" : "CPU") + "  ·  "
-                : evaluation != null && evaluation.Reason != null ? "自动攻守  ·  " + evaluation.Reason + "  ·  " : "";
+                : evaluation != null && evaluation.Reason != null ? "临时规则  ·  " + evaluation.Reason + "  ·  " : "";
+            if (playStyle != PlayStyle.Auto && hints.Length > 0) sourceText += DiscardHints.Styles[(int)playStyle] + "  ·  ";
             SetReadout(sourceText + threatStatus + source + "  ·  手牌 " + table.Hand.Length + " 张"
                 + (showingCall ? "  ·  鸣牌选择" : "")
                 + (table.MeldCount > 0 ? "  ·  副露 " + table.MeldCount + " 组" : "")
@@ -765,7 +852,8 @@ namespace MahjongAssistant
             metrics.Text = recommendation == null
                 ? ProgressText(current.Shanten, current.Route, current.WaitingDraws, current.WaitingFuriten)
                 : "切后 " + ProgressText(recommendation.Shanten, recommendation.Route, recommendation.Draws, recommendation.Furiten)
-                    + (current.SelfRiichi ? "  ·  立直摸切" : mortalSuggestion == null && current.Fold ? "  ·  防守优先" : "");
+                    + (current.SelfRiichi ? "  ·  立直摸切" : playStyle == PlayStyle.Auto && mortalSuggestion == null && current.Fold ? "  ·  防守优先" : "");
+            if (hints.Length > 0) metrics.Text += "     " + DiscardHints.Summary(hints);
             bool showStats = recommendation != null && !showingCall;
             decisionStats.Visible = showStats;
             if (showStats)
@@ -826,7 +914,7 @@ namespace MahjongAssistant
                         cell.Style.ForeColor = RiskColor(probability);
                     }
                 if (option.LostDora > 0) entry.Cells[1].Style.ForeColor = Color.FromArgb(243, 187, 115);
-                if (option == recommendation && !showingCall) selected = recommendedRow = row;
+                if (hints.Length > 0 && i == hints[0].Slot && !showingCall) selected = recommendedRow = row;
             }
             if (recommendedRow >= 0)
             {
@@ -837,6 +925,7 @@ namespace MahjongAssistant
                     preferred.Cells[1].Style.ForeColor = preferred.Cells[1].Style.SelectionForeColor = AssistantUi.Accent;
             }
             advice = current;
+            RefreshBadges();
             if (grid.Rows.Count > 0) grid.CurrentCell = grid.Rows[selected].Cells[1];
             UpdateDetails();
         }
@@ -1029,13 +1118,14 @@ namespace MahjongAssistant
                 recommendationTile.Visible ? recommendationTile.Height + recommendationTile.Margin.Vertical : 0);
             int statsHeight = decisionStats.Visible ? FitDecisionStats(cardWidth) : 0;
             int doraHeight = LabelHeight(doras, cardWidth);
-            int detailsHeight = FitDetails(drawList, cardWidth, 4);
+            int detailLines = layout.DisplayRectangle.Height < 36 * Font.Height ? 2 : 4;
+            int detailsHeight = FitDetails(drawList, cardWidth, detailLines);
             int statusWidth = width - readout.Padding.Horizontal - (int)readout.ColumnStyles[0].Width;
             int statusHeight = readout.Visible ? LabelHeight(status, statusWidth) + readout.Padding.Vertical : 0;
             int headingWidth = (int)comparison.ColumnStyles[0].Width;
             int comparisonHeight = comparison.Visible ? comparison.Padding.Vertical + Math.Max(LabelHeight(riskHeading, headingWidth),
                 LabelHeight(matchStatus, width - headingWidth - comparison.Padding.Horizontal)) : 0;
-            int riskHeight = selection.Visible ? FitDetails(riskDetails, width - selection.Padding.Horizontal, 4)
+            int riskHeight = selection.Visible ? FitDetails(riskDetails, width - selection.Padding.Horizontal, detailLines)
                 + selection.Padding.Vertical + selection.Margin.Vertical : 0;
 
             layout.SuspendLayout();
