@@ -12,22 +12,25 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$root = $PSScriptRoot
-$mapped = $null
+# Both AAPT2 and the native LLVM tools need ASCII paths on Windows.
+$mapped = [System.Collections.Generic.List[string]]::new()
+function Resolve-AndroidBuildPath([string] $Directory) {
+    $actual = (Resolve-Path -LiteralPath $Directory).Path
+    if ($actual -notmatch '[^\x00-\x7F]') { return $actual }
+    $letter = 'Z', 'Y', 'X', 'W', 'V', 'U', 'T' | Where-Object {
+        -not (Test-Path -LiteralPath ('{0}:\' -f $_))
+    } | Select-Object -First 1
+    if (-not $letter) { throw '为 Android 打包临时映射路径需要一个空闲盘符。' }
+    $drive = '{0}:' -f $letter
+    & subst.exe $drive $actual | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw '无法为 Android 打包映射 ASCII 路径。' }
+    $mapped.Add($drive)
+    return $drive + '\'
+}
 try {
-    # AAPT2 on Windows needs an ASCII path for the application, SDK, and resources.
-    if ($root -match '[^\x00-\x7F]') {
-        $letter = 'Z', 'Y', 'X', 'W', 'V', 'U', 'T' | Where-Object { -not (Test-Path -LiteralPath ('{0}:\' -f $_)) } | Select-Object -First 1
-        if (-not $letter) { throw '为 Android 打包临时映射工作区需要一个空闲盘符。' }
-        $drive = '{0}:' -f $letter
-        & subst.exe $drive $root
-        if ($LASTEXITCODE -ne 0) { throw '无法为 Android 打包映射 ASCII 工作区路径。' }
-        $mapped = $drive
-        $root = $drive + '\'
-    }
-
+    $root = Resolve-AndroidBuildPath $PSScriptRoot
     $toolchain = Join-Path $root 'build\android-toolchain'
-    if ($env:RIICHI_TOOLCHAIN) { $toolchain = $env:RIICHI_TOOLCHAIN }
+    if ($env:RIICHI_TOOLCHAIN) { $toolchain = Resolve-AndroidBuildPath $env:RIICHI_TOOLCHAIN }
     $dotnet = Join-Path $toolchain 'dotnet\dotnet.exe'
     $project = Join-Path $root 'android\MahjongAssistant.Android.csproj'
     $abis = 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'
@@ -82,5 +85,5 @@ try {
     Copy-Item -LiteralPath $apkPath -Destination $output -Force
     Write-Output $output
 } finally {
-    if ($mapped) { & subst.exe $mapped /D }
+    foreach ($drive in $mapped) { & subst.exe $drive /D }
 }
