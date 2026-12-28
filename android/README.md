@@ -7,3 +7,7 @@
 [TileBadgeView.cs](TileBadgeView.cs) 在手牌上方显示首选和次选，并保存显示方式与弃牌偏好。两端使用相同的[排序与定位](../src/DiscardHints.cs)。
 
 [构建通用 APK](../README.md#android)
+
+## 推荐策略
+
+在首页选择「轻防 530」「分场攻防」「原版」或「本地规则」后重新启动实时识别。前两项与 Windows 共用 [RankedDefense.cs](../src/RankedDefense.cs)。悬浮窗可切换手动攻防，切回自动后恢复首页选定的策略。

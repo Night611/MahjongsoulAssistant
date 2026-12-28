@@ -23,6 +23,7 @@ public sealed class CaptureService : Service
     internal const string PermissionData = "projection-data";
     internal const string SelectedMatchLength = "match-length";
     internal const string UseMortal = "use-mortal";
+    internal const string SelectedProfile = "mortal-profile";
     private const string StopCapture = "stop-projection";
     private const string ChannelName = "game-capture";
     private const int NotificationId = 1;
@@ -71,6 +72,7 @@ public sealed class CaptureService : Service
         int resultCode = intent?.GetIntExtra(PermissionResult, (int)Result.Canceled) ?? (int)Result.Canceled;
         var length = (MatchLength)(intent?.GetIntExtra(SelectedMatchLength, (int)MatchLength.Unknown) ?? (int)MatchLength.Unknown);
         bool useMortal = intent?.GetBooleanExtra(UseMortal, true) ?? true;
+        var profile = (MortalProfile)(intent?.GetIntExtra(SelectedProfile, (int)MortalProfile.Light530) ?? (int)MortalProfile.Light530);
         if (consent == null || resultCode != (int)Result.Ok || !Settings.CanDrawOverlays(this))
         {
             StopSelf();
@@ -115,7 +117,7 @@ public sealed class CaptureService : Service
         thread = new HandlerThread("麻将识牌");
         thread.Start();
         worker = new Handler(thread.Looper!);
-        worker.Post(() => BeginProjection(resultCode, consent, length, useMortal, screenSize));
+        worker.Post(() => BeginProjection(resultCode, consent, length, useMortal, profile, screenSize));
         return StartCommandResult.NotSticky;
     }
 
@@ -137,7 +139,7 @@ public sealed class CaptureService : Service
             .Build();
     }
 
-    private void BeginProjection(int resultCode, Intent consent, MatchLength length, bool useMortal, (int Width, int Height) screenSize)
+    private void BeginProjection(int resultCode, Intent consent, MatchLength length, bool useMortal, MortalProfile profile, (int Width, int Height) screenSize)
     {
         if (Volatile.Read(ref stopped) != 0) return;
         try
@@ -147,7 +149,7 @@ public sealed class CaptureService : Service
             callback = new ProjectionCallback(this);
             projection.RegisterCallback(callback, worker);
             ResizeCapture(screenSize.Width, screenSize.Height);
-            analysis = new MobileAnalysis(this, length, useMortal);
+            analysis = new MobileAnalysis(this, length, useMortal, profile);
             PollCapture();
         }
         catch (Exception error) { End("录屏初始化失败 · " + error.Message); }
@@ -294,6 +296,7 @@ public sealed class CaptureService : Service
         {
             bool wasActing = current.CanAct;
             Advice? advice = current.AcceptFrame(table, length);
+            table = current.Observed;
             ui?.Post(() =>
             {
                 if (version != Volatile.Read(ref streamVersion) || Volatile.Read(ref stopped) != 0) return;

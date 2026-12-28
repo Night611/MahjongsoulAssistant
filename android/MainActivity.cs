@@ -54,7 +54,7 @@ public sealed class MainActivity : Activity
 
         strategy = new Spinner(this) { ContentDescription = "推荐策略" };
         var strategies = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerItem,
-            new[] { "Mortal-S42", "本地规则" });
+            new[] { "Mortal-S42 · 轻防 530", "Mortal-S42 · 分场攻防", "Mortal-S42 · 原版", "本地规则" });
         strategies.SetDropDownViewResource(Android.Resource.Layout.SimpleSpinnerDropDownItem);
         strategy.Adapter = strategies;
         strategy.Id = View.GenerateViewId();
@@ -173,7 +173,8 @@ public sealed class MainActivity : Activity
             start.PutExtra(CaptureService.PermissionResult, (int)resultCode);
             start.PutExtra(CaptureService.PermissionData, data);
             start.PutExtra(CaptureService.SelectedMatchLength, (int)MatchLengthFromPicker());
-            start.PutExtra(CaptureService.UseMortal, strategy.SelectedItemPosition == 0);
+            start.PutExtra(CaptureService.UseMortal, strategy.SelectedItemPosition != 3);
+            start.PutExtra(CaptureService.SelectedProfile, (int)ProfileFromPicker());
             try
             {
                 StartForegroundService(start);
@@ -194,12 +195,13 @@ public sealed class MainActivity : Activity
         readingImage = true;
         status.Text = open == null ? "正在分析示例牌局…" : "正在识别截图…";
         MatchLength length = MatchLengthFromPicker();
-        bool useMortal = strategy.SelectedItemPosition == 0;
+        bool useMortal = strategy.SelectedItemPosition != 3;
+        var profile = ProfileFromPicker();
         try
         {
             AdviceDisplay advice = await Task.Run(() =>
             {
-                using var analysis = new MobileAnalysis(this, length, useMortal);
+                using var analysis = new MobileAnalysis(this, length, useMortal, profile);
                 if (open == null) return analysis.AnalyzeTable(TableReading.Example(length));
                 using var stream = open();
                 return analysis.AnalyzeImage(stream);
@@ -214,6 +216,13 @@ public sealed class MainActivity : Activity
         }
         finally { readingImage = false; }
     }
+
+    private MortalProfile ProfileFromPicker() => strategy.SelectedItemPosition switch
+    {
+        0 => MortalProfile.Light530,
+        1 => MortalProfile.ByMatch,
+        _ => MortalProfile.Original
+    };
 
     private MatchLength MatchLengthFromPicker() => format.SelectedItemPosition switch
     {

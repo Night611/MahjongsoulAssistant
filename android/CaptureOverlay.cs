@@ -189,7 +189,8 @@ internal sealed class CaptureOverlay : IDisposable
             foreach (var badge in badges) badge.HideBadge();
             shown = false;
         }
-        bool compact = above && (shown || pending) && comparison.Visibility != ViewStates.Visible;
+        bool compact = above && ((shown && current?.Original.Call == null) || pending)
+            && comparison.Visibility != ViewStates.Visible;
         summary.Visibility = progress.Visibility = compact ? ViewStates.Gone : ViewStates.Visible;
         string mode = !above ? "显示 · 面板 ↻" : active && !shown ? "牌上 · 暂用面板" : "显示 · 牌上 ↻";
         if (displayButton.Text != mode) displayButton.Text = mode;
