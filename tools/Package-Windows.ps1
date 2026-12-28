@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -19,7 +19,6 @@ if (Get-ChildItem -LiteralPath $dest -Recurse -Force -File | Where-Object { $_.E
     throw 'Unexpected image in Windows package'
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zip = Join-Path $staging 'MahjongAssistant-Windows-x64-v0.14.0.zip'
+$zip = Join-Path $staging 'MahjongAssistant-Windows-x64-v0.16.0.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($dest, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
 Write-Output $zip
-
