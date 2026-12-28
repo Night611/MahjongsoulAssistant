@@ -65,8 +65,8 @@ if ($Verify -or $VerifyWindow -or $VerifyYolo -or $VerifyMortal -or $Preview -or
         Copy-Item -LiteralPath $mortalEncoder -Destination $buildDirectory -Force
     }
     Copy-Item -LiteralPath "$executable.config" -Destination "$verifier.config" -Force
-    $testSource = Join-Path $PSScriptRoot 'tests\Verify.cs'
-    & $compiler @compilerArguments /target:exe "/out:$verifier" /main:MahjongAssistant.Verify @sources $testSource
+    $testSources = 'tests\Verify.cs', 'tests\PromptChecks.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+    & $compiler @compilerArguments /target:exe "/out:$verifier" /main:MahjongAssistant.Verify @sources @testSources
     if ($LASTEXITCODE -ne 0) { throw "Verification build failed ($LASTEXITCODE)." }
     $checks = @($PSScriptRoot)
     if ($VerifyWindow) { $checks += '--window' }

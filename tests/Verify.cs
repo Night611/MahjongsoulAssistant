@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 namespace MahjongAssistant
 {
-    internal static class Verify
+    internal static partial class Verify
     {
         private const string FirstHand = "2m 0m 6m 7m 9m 1p 4p 7p 9p 7s 1z 2z 5z 5p";
         private const string OpenHand = "3m 4m 7m 7m 0p 6p 7p 4s 5s 6s";
@@ -29,9 +29,9 @@ namespace MahjongAssistant
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 CheckOfflineDemo(root, args);
+                CheckPrompts(root, args.Contains("--mortal"));
                 if (!Directory.Exists(Path.Combine(root, "samples")))
                 {
-                    if (args.Contains("--yolo")) CheckYolo(root, null, false);
                     if (args.Any(a => a.StartsWith("--") && a != "--mortal" && a != "--yolo"))
                         throw new InvalidOperationException("此专项测试需要本地截图素材，发布包不含截图。");
                     CheckYaku();
@@ -115,6 +115,192 @@ namespace MahjongAssistant
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+
+        private static void CheckForecast(string root, string[] args)
+        {
+            CheckRankedDefense();
+            var table = DesktopForecast.Example(MatchLength.South);
+            var sample = new Advice(table);
+            var forecast = new DesktopForecast(sample);
+            Require(forecast.Players.All(p => p.Reliable) && forecast.Players[1].Tenpai == 1
+                && forecast.Players[0].Tenpai < 1 && forecast.Players[2].Tenpai < 1, "对家立直独立于两侧");
+            foreach (var player in forecast.Players)
+            {
+                Require(player.Tenpai >= 0 && player.Tenpai <= 1 && Enumerable.Range(0,34).All(k =>
+                    player.Held[k] >= 0 && player.Held[k] <= 1 && player.Ron[k] >= 0
+                    && player.Ron[k] <= player.Tenpai && (player.Input.Discards[k] == 0 || player.Ron[k] == 0)),
+                    "网络输出在合法范围内且现物风险为零");
+                var network = new ForecastNetwork(player.Input);
+                foreach (int k in new[] { 0,8,9,17,18,26,27,33,0 })
+                {
+                    double held,ron;
+                    network.Tile(k,out held,out ron);
+                    Require((player.Input.Visible[k] == 4 || Math.Abs(player.Held[k]-held)<1e-9)
+                        && (player.Input.Discards[k]>0 || player.Input.Visible[k]==4
+                            || Math.Abs(player.Ron[k]-player.Tenpai*ron)<1e-9), "跨花色复用网络缓存不污染预测");
+                }
+            }
+            var safe = sample.Options.Single(o => o.Face == 10);
+            Require(forecast.Against(safe,1).Probability == 0 && forecast.Players[1].Ron[10] == 0
+                && forecast.Against(safe,0).Probability > 0, "逐家现物");
+            var partial = new TableReading(table.Hand,table.Indicators,
+                table.River.Concat(new[] { new RiverTile(Seat.Left,10,false) }).ToArray(),
+                13,0,new int[0],opponentMeldCounts:new[]{0,0,1});
+            var guarded = new DesktopForecast(partial);
+            Require(!guarded.Players[2].Reliable && guarded.Players[0].Held[10] == 0
+                && guarded.Players[0].Input.Visible[10] == 4, "副露漏读隔离、四张已见不推测持有");
+            Require(!new DesktopForecast(TableReading.Example(MatchLength.South)).Active, "空牌河不干预");
+            var scores = Enumerable.Repeat(Single.NaN,MortalInput.Reach).ToArray();
+            var dangerous = sample.Options.OrderByDescending(o => forecast.Risk(o).ExpectedLoss).First();
+            scores[safe.Face] = scores[dangerous.Face] = 1;
+            var fake = new MortalEvaluation(new MortalSuggestion(dangerous,null,false,"cpu",scores));
+            Require(DiscardHints.Rank(sample,fake,PlayStyle.Auto)[0].Option == dangerous
+                && DiscardHints.Rank(sample,fake,PlayStyle.Auto,forecast.Risk)[0].Option == safe, "融合打破同分且可切回");
+            double gap = Math.Min(.45,forecast.Risk(dangerous).ExpectedLoss/2100.0)
+                - Math.Min(.45,forecast.Risk(safe).ExpectedLoss/2100.0);
+            scores[safe.Face] = (float)(1-gap*.05/8);
+            var close = new MortalEvaluation(new MortalSuggestion(dangerous,null,false,"cpu",scores));
+            Require(DiscardHints.Rank(sample,close,PlayStyle.Auto,forecast.Risk,.25)[0].Option == dangerous
+                && DiscardHints.Rank(sample,close,PlayStyle.Auto,forecast.Risk,1)[0].Option == safe,
+                "轻度融合保留略占优的原始首选，标准融合选更安全的牌");
+            double? decision;
+            int alternate;
+            var dynamicHints = PushFold.Rank(sample,close,forecast,out decision,out alternate);
+            Require(decision.HasValue && alternate == safe.Face && dynamicHints.Length == 2
+                && dynamicHints[0].Option == (decision.Value > PushFoldWeights.Threshold ? safe : dangerous),
+                "动态攻防仅在合法候选中选择，并按阈值切换");
+            var unmodified = PushFold.Rank(sample,close,null,out decision,out alternate);
+            Require(!decision.HasValue && unmodified[0].Option == dangerous, "无对手信息时保留原始首选");
+            double[] probe = (double[])PushFoldWeights.Mean.Clone();
+            Require(PushFold.Header.Split(',').Length == probe.Length
+                && Math.Abs(PushFold.Advantage(probe)-PushFoldWeights.Bias)<1e-6, "动态攻防输入与参数对齐");
+            probe[7] += 3*PushFoldWeights.Scale[7];
+            probe[9] += 3*PushFoldWeights.Scale[9];
+            Require(PushFold.Advantage(probe)<PushFoldWeights.Threshold, "损失高进张和高打点时保留进攻");
+            probe = (double[])PushFoldWeights.Mean.Clone();
+            probe[11] += 3*PushFoldWeights.Scale[11];
+            probe[12] += 3*PushFoldWeights.Scale[12];
+            Require(PushFold.Advantage(probe)>PushFoldWeights.Threshold, "显著降低风险和预计失点时转守");
+            if (!args.Contains("--mortal")) return;
+            using (var model = new MortalAdvisor(root))
+            {
+                var ev = model.EvaluateAsync(sample,35000).GetAwaiter().GetResult();
+                Require(ev.Suggestion != null && ev.Suggestion.Discard != null,"推测示例接入 S42");
+                foreach (PlayStyle style in Enum.GetValues(typeof(PlayStyle)))
+                {
+                    var hints = DiscardHints.Rank(sample,ev,style,forecast.Risk);
+                    Require(hints.Length == 2 && hints.All(h => sample.CanDiscard(h.Option.Face)
+                        && !Single.IsNaN(ev.Suggestion.DiscardScores[h.Option.Face])), "融合保留合法候选");
+                }
+                Console.WriteLine("对手推测通过　三家听牌、现物、可见张数、信息不足回退及 S42 融合。");
+                if (!args.Contains("--preview")) return;
+                using (var form = new AssistantForm(null,mortal:model) { ShowInTaskbar = false })
+                {
+                    form.Show();
+                    form.ShowAdvice(sample,"示例牌局",ev);
+                    var buttons = ControlsInside(form).OfType<AssistantButton>().ToArray();
+                    buttons.Single(b => b.Text == "对手推测").PerformClick();
+                    Require(ControlsInside(form).OfType<OpponentPanel>().Single().Visible,"可切换到推测面板");
+                    SaveWindowPreview(root,form,"preview-opponents.png");
+                    var toggle = ControlsInside(form).OfType<AssistantPicker>().Single(b => b.AccessibleName == "对手推测融合强度");
+                    Require(toggle.Text == "轻防 530" && toggle.Items.Count == 6,"默认使用 530");
+                    toggle.SelectedIndex = 5;
+                    buttons.Single(b => b.Text == "防守").PerformClick();
+                    buttons.Single(b => b.Text == "自动").PerformClick();
+                    Require(toggle.Text == "分场攻防" && toggle.Items.Count == 6,"手动防守后恢复分场选择");
+                    toggle.SelectedIndex = 4;
+                    form.Size = form.MinimumSize;
+                    SaveWindowPreview(root,form,"preview-530.png");
+                    toggle.SelectedIndex = 0;
+                    Require(ControlsInside(form).OfType<Label>().Any(label => label.Text.EndsWith("切 " + Tiles.Name(ev.Suggestion.Discard.Face))),"恢复原始 S42");
+                    toggle.SelectedIndex = 2;
+                    buttons.Single(b => b.Text == "防守").PerformClick();
+                    Require(toggle.Items.Count == 2 && toggle.SelectedIndex == 1,"手动防守保持原有风险权重");
+                    buttons.Single(b => b.Text == "自动").PerformClick();
+                    Require(toggle.SelectedIndex == 2,"恢复自动模式的轻度融合");
+                    toggle.SelectedIndex = 3;
+                    Require(toggle.Text == "动态攻防","可以选择动态攻防");
+                    buttons.Single(b => b.Text == "进攻").PerformClick();
+                    Require(toggle.Items.Count == 2 && toggle.SelectedIndex == 1,"手动进攻优先于动态攻防");
+                    buttons.Single(b => b.Text == "自动").PerformClick();
+                    Require(toggle.SelectedIndex == 3,"恢复自动模式的动态攻防");
+                    form.Size = form.MinimumSize;
+                    SaveWindowPreview(root,form,"preview-dynamic.png");
+                    toggle.SelectedIndex = 2;
+                    SaveWindowPreview(root,form,"preview-opponents-narrow.png");
+                    buttons.Single(b => b.Text == "候选比较").PerformClick();
+                    SaveWindowPreview(root,form,"preview-blended.png");
+                }
+            }
+        }
+
+        private static void CheckRankedDefense()
+        {
+            foreach (var length in new[] { MatchLength.East, MatchLength.South })
+            {
+                var board = DesktopForecast.Example(length);
+                var table = new TableReading(new[] { 0,2,5,7,9,10,10,12,14,18,20,23,29,16 },
+                    board.Indicators,board.River,13,0,new int[0],roundWind:27,seatWind:27,match:board.Match,remaining:41);
+                var sample = new Advice(table, policy:DiscardStrategy.Automatic);
+                var f = new DesktopForecast(sample);
+                var safe = sample.Options.Single(o => o.Face == 10);
+                var original = sample.Options.Single(o => o.Face == 16);
+                // Isolate the choice between a high-risk draw and the riichi player's genbutsu.
+                foreach (var player in f.Players) Array.Clear(player.Ron,0,player.Ron.Length);
+                f.Players[1].Ron[16] = .56;
+                var scores = Enumerable.Repeat(Single.NaN,MortalInput.Reach).ToArray();
+                scores[16] = 1; scores[10] = .98f;
+                var ev = new MortalEvaluation(new MortalSuggestion(original,null,false,"cpu",scores));
+                string status;
+                foreach (var profile in new[] { MortalProfile.Light530, MortalProfile.ByMatch })
+                {
+                    var result = RankedDefense.Rank(sample,ev,f,profile,out status);
+                    string number = profile == MortalProfile.Light530 ? "530" : length == MatchLength.East ? "621" : "624";
+                    Require(status == number+" 改切" && result.Length == 2 && result[0].Option == safe &&
+                        result[0].Slot == Array.LastIndexOf(table.Hand,10) && result[1].Slot == 13 &&
+                        result[0].Index >= result[1].Index, "轻防改切、分场及角标 "+number+" "+status);
+                    scores[10] = Single.NaN;
+                    result = RankedDefense.Rank(sample,ev,f,profile,out status);
+                    Require(result.Length == 1 && result[0].Option == original, "屏蔽动作不可改切");
+                    scores[10] = .98f;
+                    Require(RankedDefense.Rank(sample,ev,null,profile,out status)[0].Option == original &&
+                        status == "沿用原选","缺少推测时保持 S42");
+                }
+                Require(RankedDefense.Rank(sample,ev,f,MortalProfile.Original,out status)[0].Option == original &&
+                    scores[16] == 1 && scores[10] == .98f, "原始模型结果不被改写");
+                Require(RankedDefense.Rank(sample,null,f,MortalProfile.Light530,out status)[0].Option == sample.Recommendation
+                    && status.Length == 0, "本地规则不参与轻防");
+            }
+            var t = DesktopForecast.Example(MatchLength.East);
+            var strong = new Advice(t);
+            var guard = new DesktopForecast(strong);
+            foreach (var player in guard.Players) Array.Clear(player.Ron,0,player.Ron.Length);
+            guard.Players[1].Ron[16] = .56;
+            var close = Enumerable.Repeat(Single.NaN,MortalInput.Reach).ToArray();
+            close[16] = 1; close[10] = .98f;
+            var originalPick = strong.Options.Single(o => o.Face == 16);
+            var strongEval = new MortalEvaluation(new MortalSuggestion(originalPick,null,false,"cpu",close));
+            string guardNote;
+            Require(originalPick.Shanten == 1 &&
+                RankedDefense.Rank(strong,strongEval,guard,MortalProfile.ByMatch,out guardNote)[0].Option == originalPick &&
+                guardNote == "621 原选","东风 621 保留形状好的一向听");
+            Require(RankedDefense.Rank(strong,strongEval,guard,MortalProfile.Light530,out guardNote)[0].Option.Face == 10,
+                "相同牌面下 530 与 621 保留各自的防守阈值");
+            var tenpai = new Advice(new TableReading(new[] { 0,1,2, 3,4,5, 9,10,11, 18,19,20, 27,29 },
+                t.Indicators,t.River,13,0,new int[0],roundWind:27,seatWind:27,match:t.Match,remaining:41));
+            var forecast = new DesktopForecast(tenpai);
+            forecast.Players[1].Ron[27] = .55;
+            var values = Enumerable.Repeat(Single.NaN,MortalInput.Reach).ToArray();
+            values[27] = 1; values[29] = .99f;
+            var reach = new MortalEvaluation(new MortalSuggestion(tenpai.Options.Single(o => o.Face == 27),null,true,"cpu",values));
+            string note;
+            var keep = RankedDefense.Rank(tenpai,reach,forecast,MortalProfile.ByMatch,out note);
+            Require(keep[0].Option.Face == 27 && keep.All(h => h.Riichi),"分场保留立直");
+            var change = RankedDefense.Rank(tenpai,reach,forecast,MortalProfile.Light530,out note);
+            Require(change[0].Option.Face == 29 && change.All(h => !h.Riichi) && reach.Suggestion.Riichi,
+                "530 改切后取消立直且保留原始模型选择 "+note);
+            Console.WriteLine("轻防 530、东风 621、半庄 624 通过　改切、立直、动作屏蔽、角标及原版切换。");
+        }
 
         private static void CheckDiscardHints(Advice example)
         {
@@ -219,6 +405,7 @@ namespace MahjongAssistant
             TableReading table = TableReading.Example(MatchLength.Unknown);
             Advice example = new Advice(table, policy: DiscardStrategy.Automatic);
             CheckDiscardHints(example);
+            CheckForecast(root,args);
             Require(table.Hand.Length == 14 && table.DrawIndex == 13 && example.Recommendation != null,
                 "模拟手牌可生成建议");
             if (args.Contains("--mortal"))
@@ -956,9 +1143,12 @@ namespace MahjongAssistant
                 player.Refresh();
                 expect(10, "建议跳过");
                 Require(badgeCount() == 0, "鸣牌提示期间隐藏弃牌标记");
+                if (TileBadgeWindow.InFront(target, assistant.Handle))
+                    Require(assistant.ActionVisible, "牌上模式显示鸣牌建议");
                 player.Image = calledBoard;
                 player.Refresh();
                 expect(11, "建议切");
+                Require(!assistant.ActionVisible, "鸣牌结束收起动作提示");
                 int repeated = 0;
                 grid.RowsAdded += (_, __) => repeated++;
                 var hold = Stopwatch.StartNew();
@@ -1728,7 +1918,7 @@ namespace MahjongAssistant
         private static void CheckYolo(string root, Bitmap nonBlue, bool verifyWindow)
         {
             string model = Path.Combine(root, "models", "blue-river", "blue-river.onnx");
-            string boards = Path.Combine(root, "tests", "boards");
+            string boards = Path.Combine(root, "build", "yolo-blue-eval", "boards");
             string[] names = { "cvmaj_ingame01.png", "cvmaj_ingame02.png", "cvmaj_ingame03.png", "qiita_early_four_player.png" };
             int[] boxCounts = { 0, 15, 38, 6 };
             int[] namedCounts = { 0, 15, 36, 6 };
@@ -1736,14 +1926,9 @@ namespace MahjongAssistant
             using (var detector = new YoloRiverDetector(model))
             {
                 var reader = new BoardVision(detector);
-                if (nonBlue != null) Require(!Read(nonBlue, reader).UsesYoloRiver, "非蓝桌自动使用模板定位");
-                // Optional local regression fixtures are never packaged.
-                int checkedBoards = 0;
-                bool extra = File.Exists(Path.Combine(boards, names[3]));
+                Require(!Read(nonBlue, reader).UsesYoloRiver, "非蓝桌自动使用模板定位");
                 for (int i = 0; i < names.Length; i++)
                 {
-                    if (!File.Exists(Path.Combine(boards, names[i]))) continue;
-                    checkedBoards++;
                     using (var bitmap = new Bitmap(Path.Combine(boards, names[i])))
                     {
                         var board = new BoardView(new Pixels(bitmap), BoardVision.FitBoard(new Rectangle(Point.Empty, bitmap.Size)));
@@ -1761,11 +1946,6 @@ namespace MahjongAssistant
                         if (i == 3) Require(table.DrawIndex == 13 && table.Hand[13] == 21 && new Advice(table).Recommendation != null,
                             "蓝桌摸到四索后生成建议");
                     }
-                }
-                if (!extra)
-                {
-                    Console.WriteLine("可选牌桌回归测试通过 {0} 张，跳过 {1} 张未提供的本地图片。", checkedBoards, names.Length - checkedBoards);
-                    return;
                 }
                 using (var drawn = new Bitmap(Path.Combine(boards, names[3])))
                 {
@@ -2023,6 +2203,11 @@ namespace MahjongAssistant
                     SaveWindowPreview(root, form, "preview-waiting-" + scale + ".png");
                     form.ShowAdvice(crowded, "实时", new MortalEvaluation(null, "自家副露待确认"));
                     SaveWindowPreview(root, form, "preview-discard-" + scale + ".png");
+                    form.ShowAdvice(new Advice(DesktopForecast.Example(MatchLength.South)),"示例牌局");
+                    var tabs = ControlsInside(form).OfType<AssistantButton>().ToArray();
+                    tabs.Single(b => b.Text == "对手推测").PerformClick();
+                    SaveWindowPreview(root,form,"preview-opponents-" + scale + ".png");
+                    tabs.Single(b => b.Text == "候选比较").PerformClick();
                     form.ShowAdvice(call, "实时");
                     SaveWindowPreview(root, form, "preview-chi-" + scale + ".png");
                 }
