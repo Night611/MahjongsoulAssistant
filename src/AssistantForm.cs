@@ -26,7 +26,16 @@ namespace MahjongAssistant
         private readonly Label pointsValue = LabelFor(15, AssistantUi.Text, FontStyle.Bold);
         private readonly Label doras = LabelFor(8.5f, AssistantUi.Muted);
         private readonly Label matchStatus = LabelFor(8.5f, AssistantUi.Muted);
-        private readonly Label riskHeading = LabelFor(10, AssistantUi.Text, FontStyle.Bold);
+        private readonly AssistantButton[] tabs = new AssistantButton[2];
+        private readonly OpponentPanel opponentPanel = new OpponentPanel { Visible = false };
+        private readonly AssistantPicker blend = new AssistantPicker { AccessibleName = "对手推测融合强度",
+            Dock = DockStyle.None, Anchor = AnchorStyles.Left, Width = 98, Margin = Padding.Empty };
+        private static readonly object[] AutoBlends = { "轻度融合", "动态攻防", "轻防 530", "分场攻防" };
+        private int lastAutoBlend = 4;
+        private bool switchingStyle;
+        private DesktopForecast blended;
+        private string waitingForecastKey;
+        private bool showOpponents;
         private readonly RecommendationTile recommendationTile = new RecommendationTile { Visible = false };
         private readonly TableLayoutPanel layout;
         private readonly TableLayoutPanel readout;
@@ -61,6 +70,7 @@ namespace MahjongAssistant
         private bool showBadges;
         private TileHint[] hints = DiscardHints.Empty;
         private readonly TileBadgeWindow[] badges = { new TileBadgeWindow(true), new TileBadgeWindow(false) };
+        private readonly TileBadgeWindow actionBanner = new TileBadgeWindow(true, banner: true);
         private readonly AssistantButton[] displayButtons = new AssistantButton[2];
         private readonly AssistantButton[] styleButtons = new AssistantButton[3];
         private Advice latestAdvice;
@@ -219,15 +229,38 @@ namespace MahjongAssistant
             decisionPanel.Controls.Add(card);
             layout.Controls.Add(decisionPanel, 0, 3);
 
-            comparison = MakeLayout(2, 1, new Padding(2, 4, 2, 2));
-            comparison.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 79));
+            comparison = MakeLayout(4, 1, new Padding(2, 4, 2, 2));
+            comparison.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
+            comparison.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
+            comparison.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             comparison.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            comparison.Controls.Add(riskHeading, 0, 0);
+            tabs[0] = Action("候选比较", (_, __) => SwitchView(false));
+            tabs[1] = Action("对手推测", (_, __) => SwitchView(true));
+            for (int i = 0; i < tabs.Length; i++)
+            {
+                tabs[i].Margin = new Padding(0,1,5,1);
+                comparison.Controls.Add(tabs[i],i,0);
+            }
+            blend.Items.AddRange(new object[] { "关闭融合", "标准融合" });
+            blend.Items.AddRange(AutoBlends);
+            blend.SelectedIndex = lastAutoBlend;
+            blend.SelectedColor = i => i == 0 ? AssistantUi.Muted : AssistantUi.Accent;
+            blend.SelectedIndexChanged += (_, __) =>
+            {
+                if (switchingStyle) return;
+                if (playStyle == PlayStyle.Auto && blend.SelectedIndex > 0)
+                    lastAutoBlend = blend.SelectedIndex;
+                if (advice != null && advice == latestAdvice) ShowAdvice(advice,adviceSource,shownEvaluation);
+            };
+            comparison.Controls.Add(blend,2,0);
             matchStatus.TextAlign = ContentAlignment.MiddleRight;
-            comparison.Controls.Add(matchStatus, 1, 0);
+            comparison.Controls.Add(matchStatus, 3, 0);
             layout.Controls.Add(comparison, 0, 4);
             SetupGrid();
-            layout.Controls.Add(grid, 0, 5);
+            var pages = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            pages.Controls.Add(grid);
+            pages.Controls.Add(opponentPanel);
+            layout.Controls.Add(pages, 0, 5);
             riskDetails.AccessibleName = "弃牌的攻守估算";
             AssistantUi.SetScrollTheme(riskDetails);
             selection = new AssistantCard(AssistantUi.Surface) { Dock = DockStyle.Fill,
@@ -332,6 +365,7 @@ namespace MahjongAssistant
                 timer.Stop();
                 timer.Dispose();
                 foreach (var badge in badges) badge.Dispose();
+                actionBanner.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -359,8 +393,22 @@ namespace MahjongAssistant
                 int index = i;
                 styleButtons[i] = Action(DiscardHints.Styles[i], (_, __) =>
                 {
+                    bool wasAuto = playStyle == PlayStyle.Auto;
                     playStyle = (PlayStyle)index;
                     SelectButton(styleButtons, index);
+                    // Manual styles retain their own risk scales. Remember the last auto strength.
+                    switchingStyle = true;
+                    if (wasAuto && playStyle != PlayStyle.Auto)
+                    {
+                        if (blend.SelectedIndex >= 2) blend.SelectedIndex = 1;
+                        while (blend.Items.Count > 2) blend.Items.RemoveAt(blend.Items.Count - 1);
+                    }
+                    else if (!wasAuto && playStyle == PlayStyle.Auto)
+                    {
+                        blend.Items.AddRange(AutoBlends);
+                        if (blend.SelectedIndex != 0) blend.SelectedIndex = lastAutoBlend;
+                    }
+                    switchingStyle = false;
                     if (advice != null && advice == latestAdvice)
                         ShowAdvice(advice, adviceSource, shownEvaluation);
                 });
@@ -382,6 +430,7 @@ namespace MahjongAssistant
         }
 
         internal int VisibleBadges { get { return badges.Count(b => b.Displayed); } }
+        internal bool ActionVisible { get { return actionBanner.Displayed; } }
 
         private void RefreshBadges()
         {
@@ -390,6 +439,24 @@ namespace MahjongAssistant
                 && badgeFrame != null && badgeFrame.Layout != null && DiscardHints.SameDecision(advice.Table, badgeFrame)
                 && TileBadgeWindow.InFront(game, Handle);
             Rectangle area = show ? WindowCapture.Bounds(game) : Rectangle.Empty;
+            if (area.IsEmpty || (advice.Call == null && (advice.Completed == null || advice.Completed.Tsumo == null)))
+                actionBanner.HideBadge();
+            else
+            {
+                string text = headline.Text;
+                if (advice.Call != null && !advice.Call.Win && !advice.Call.Pending)
+                {
+                    CallChoice pick = mortalSuggestion == null ? advice.Call.Recommendation : mortalSuggestion.Call;
+                    text = advice.Call.Prompt + "  ·  " + text;
+                    if (pick != null && pick.UsedText.Length > 0) text += "  " + pick.UsedText;
+                }
+                var board = BoardVision.FitBoard(area);
+                int h = Math.Max(24, Math.Min(48, board.Height / 21));
+                int w = Math.Min(board.Width - 8, (text.Length + 2) * h * 3 / 5);
+                if (w <= 0) actionBanner.HideBadge();
+                else actionBanner.Place(new Rectangle(board.Left + (board.Width - w) / 2,
+                    board.Top + board.Height * 12 / 100, w, h), text);
+            }
             for (int i = 0; i < badges.Length; i++)
             {
                 if (area.IsEmpty || i >= hints.Length) badges[i].HideBadge();
@@ -455,9 +522,19 @@ namespace MahjongAssistant
             };
         }
 
+        private void SwitchView(bool opponents)
+        {
+            showOpponents = opponents;
+            SelectButton(tabs,opponents ? 1 : 0);
+            grid.Visible = !opponents;
+            opponentPanel.Visible = opponents;
+            selection.Visible = !opponents;
+            QueueTextLayout();
+        }
+
         private void ShowDiscardColumns(bool canDiscard)
         {
-            riskHeading.Text = canDiscard ? "候选比较" : "手牌风险";
+            tabs[0].Text = canDiscard ? "候选比较" : "手牌风险";
             for (int index = 3; index < grid.Columns.Count; index++)
                 grid.Columns[index].Visible = (index < FirstOpponentColumn) == canDiscard;
         }
@@ -522,6 +599,7 @@ namespace MahjongAssistant
             latestLiveTable = null;
             badgeFrame = null;
             foreach (var badge in badges) badge.HideBadge();
+            actionBanner.HideBadge();
             timer.Stop();
             play.Text = "开始实时";
         }
@@ -552,11 +630,24 @@ namespace MahjongAssistant
                         newMatch = activeLengths.Accept(reading, activeVision.DetectedLength);
                         if (newMatch) activeTurns.Reset();
                         MatchLength length = newMatch || manualLength == MatchLength.Unknown ? activeLengths.Length : manualLength;
-                        observed = reading == null ? null : reading.WithLength(length);
-                        return activeTurns.Accept(observed, policy);
+                        Advice decision = activeTurns.Accept(reading == null ? null : reading.WithLength(length), policy);
+                        observed = activeTurns.Observed;
+                        return decision;
                     }
                 });
                 if (activeGeneration != generation || IsDisposed) return;
+                // Waiting turns don't trigger a fresh Mortal decision. Keep the public
+                // forecast current without replacing the last discard or calling ONNX.
+                if (observed != null && !observed.CanDiscard && observed.Offer == null && update == null
+                    && !activeTurns.NeedsConfirmation && advice != null && showOpponents)
+                {
+                    string key = DesktopForecast.PublicKey(observed);
+                    if (waitingForecastKey != key)
+                    {
+                        opponentPanel.ShowForecast(new DesktopForecast(observed));
+                        waitingForecastKey = key;
+                    }
+                }
                 if (observed != null) latestLiveTable = observed;
                 badgeFrame = observed;
                 if (newMatch && manualLength == ManualMatchLength) SelectAutomaticLength();
@@ -670,7 +761,7 @@ namespace MahjongAssistant
             {
                 Advice result = await Task.Run(() =>
                 {
-                    if (path == null) return new Advice(TableReading.Example(manualLength), policy: policy);
+                    if (path == null) return new Advice(DesktopForecast.Example(manualLength), policy: policy);
                     var reader = new BoardVision(riverDetector);
                     using (var bitmap = new Bitmap(path))
                     {
@@ -814,7 +905,9 @@ namespace MahjongAssistant
             matchStatus.Text = "";
             drawList.Text = "";
             riskDetails.Text = "";
-            grid.Visible = comparison.Visible = selection.Visible = false;
+            blended = null;
+            opponentPanel.ShowForecast(null);
+            opponentPanel.Visible = grid.Visible = comparison.Visible = selection.Visible = false;
         }
 
         internal void ShowAdvice(Advice current, string source, MortalEvaluation evaluation = null)
@@ -824,25 +917,49 @@ namespace MahjongAssistant
             adviceSource = source;
             mortalSuggestion = evaluation == null ? null : evaluation.Suggestion;
             shownEvaluation = evaluation;
-            hints = DiscardHints.Rank(current, evaluation, playStyle);
+            var forecast = new DesktopForecast(current);
+            waitingForecastKey = null;
+            opponentPanel.ShowForecast(forecast);
+            blend.Visible = mortalSuggestion != null;
+            blend.Enabled = mortalSuggestion != null;
+            blended = mortalSuggestion != null && blend.SelectedIndex > 0 && forecast.Active ? forecast : null;
+            string dynamicStatus = "";
+            if (blend.SelectedIndex >= 4 && playStyle == PlayStyle.Auto && mortalSuggestion != null)
+            {
+                var profile = blend.SelectedIndex == 4 ? MortalProfile.Light530 : MortalProfile.ByMatch;
+                hints = RankedDefense.Rank(current,evaluation,blended,profile,out dynamicStatus);
+            }
+            else if (blend.SelectedIndex == 3 && playStyle == PlayStyle.Auto && blended != null)
+            {
+                double? advantage;
+                int alternative;
+                hints = PushFold.Rank(current,evaluation,blended,out advantage,out alternative);
+                if (hints.Length > 0)
+                    dynamicStatus = !advantage.HasValue ? "攻守一致" : advantage > PushFoldWeights.Threshold ? "动态防守" : "保留原选";
+            }
+            else
+                hints = DiscardHints.Rank(current, evaluation, playStyle, blended == null ? null :
+                    new Func<DiscardOption,DiscardRisk>(blended.Risk), blend.SelectedIndex == 2 ? .25 : 1);
             recommendedRow = -1;
             grid.Rows.Clear();
             TableReading table = current.Table;
             DiscardOption recommendation = hints.Length == 0 ? null : hints[0].Option;
             displayDiscard = recommendation;
-            bool showingCall = current.Call != null && (mortalSuggestion == null || mortalSuggestion.Call != null);
+            bool showingCall = current.Call != null && current.Call.Actions != CallActions.Riichi
+                && (mortalSuggestion == null || mortalSuggestion.Call != null);
             OpponentModel opponents = current.OpponentsFor(current.Policy);
             string[] threats = Advice.OpponentNames.Where((name, i) => current.Riichi[i]).ToArray();
             string threatStatus = threats.Length > 0 ? String.Join("、", threats) + "立直  ·  " : "";
             string sourceText = mortalSuggestion != null ? "Mortal-S42 " + (mortalSuggestion.Device == "cuda" ? "GPU" : "CPU") + "  ·  "
                 : evaluation != null && evaluation.Reason != null ? "临时规则  ·  " + evaluation.Reason + "  ·  " : "";
             if (playStyle != PlayStyle.Auto && hints.Length > 0) sourceText += DiscardHints.Styles[(int)playStyle] + "  ·  ";
+            if (dynamicStatus.Length > 0) sourceText += dynamicStatus + "  ·  ";
             SetReadout(sourceText + threatStatus + source + "  ·  手牌 " + table.Hand.Length + " 张"
                 + (showingCall ? "  ·  鸣牌选择" : "")
                 + (table.MeldCount > 0 ? "  ·  副露 " + table.MeldCount + " 组" : "")
                 + (table.UsesYoloRiver ? "  ·  YOLO 牌河 " : "  ·  已读牌河 ") + table.River.Length + " 张",
                 threats.Length > 0 ? AssistantUi.Warning : AssistantUi.Accent);
-            headline.Text = recommendation != null ? (mortalSuggestion != null && mortalSuggestion.Riichi ? "建议立直 · 切 " : "建议切 ") + Tiles.Name(recommendation.Face)
+            headline.Text = recommendation != null ? (hints[0].Riichi ? "建议立直 · 切 " : "建议切 ") + Tiles.Name(recommendation.Face)
                 : current.Completed != null && current.Completed.Tsumo != null ? "可自摸 · " + current.Completed.Tsumo
                 : current.Completed != null && current.Completed.Uncertain ? "待确认役种"
                 : table.CanDiscard ? "待出牌" : "等待摸牌";
@@ -854,11 +971,12 @@ namespace MahjongAssistant
                 : "切后 " + ProgressText(recommendation.Shanten, recommendation.Route, recommendation.Draws, recommendation.Furiten)
                     + (current.SelfRiichi ? "  ·  立直摸切" : playStyle == PlayStyle.Auto && mortalSuggestion == null && current.Fold ? "  ·  防守优先" : "");
             if (hints.Length > 0) metrics.Text += "     " + DiscardHints.Summary(hints);
+            if (current.Call != null && !showingCall) metrics.Text = current.Call.Prompt + "  ·  " + metrics.Text;
             bool showStats = recommendation != null && !showingCall;
             decisionStats.Visible = showStats;
             if (showStats)
             {
-                DiscardRisk recommendedRisk = current.DiscardRiskFor(recommendation, current.Policy);
+                DiscardRisk recommendedRisk = ShownRisk(current,recommendation);
                 nextDrawCaption.Text = recommendation.Shanten == 0 ? "一摸自摸" : "一摸进张";
                 nextDrawValue.Text = recommendation.Forecast.NextDraw.HasValue ? Percent(recommendation.Forecast.NextDraw.Value) : "—";
                 riskValue.Text = Percent(recommendedRisk.Probability);
@@ -884,7 +1002,8 @@ namespace MahjongAssistant
                 recommendationTile.SetFace(table.Offer.Target == null ? (int?)null : table.Offer.Target.Face);
             }
             else recommendationTile.SetFace(recommendation == null ? (int?)null : recommendation.Face);
-            grid.Visible = comparison.Visible = selection.Visible = true;
+            comparison.Visible = true;
+            SwitchView(showOpponents);
             ShowDiscardColumns(table.CanDiscard);
 
             var byFace = current.Options.ToDictionary(option => option.Face);
@@ -892,7 +1011,7 @@ namespace MahjongAssistant
             for (int i = 0; i < table.Hand.Length; i++)
             {
                 DiscardOption option = byFace[table.Hand[i]];
-                DiscardRisk risk = current.DiscardRiskFor(option, current.Policy);
+                DiscardRisk risk = ShownRisk(current,option);
                 bool drawn = i == table.DrawIndex && !current.AfterCall;
                 bool canDiscard = current.CanDiscard(option.Face) && (!current.SelfRiichi || drawn);
                 int row = grid.Rows.Add(drawn ? "摸牌" : (i + 1).ToString(), Tiles.Name(option.Face),
@@ -985,7 +1104,7 @@ namespace MahjongAssistant
             int gapPoints = match.Place == 1 ? ordered[0] - ordered[1] : ordered[match.Place - 2] - ordered[match.Place - 1];
             string gap = match.Place == 1 ? (gapPoints == 0 ? "与次位同点" : "领先 " + Points(gapPoints) + " 点")
                 : (gapPoints == 0 ? "与前位同点" : "距前一位 " + Points(gapPoints) + " 点");
-            return stage + "  ·  第 " + match.Place + " 位  ·  " + gap
+            return stage + " · 第 " + match.Place + " 位 · " + gap
                 + (policy == DiscardPolicy.RankAware || policy == DiscardPolicy.RankAttack ? "  ·  顺位攻守" : "");
         }
 
@@ -1004,13 +1123,16 @@ namespace MahjongAssistant
         {
             CallAdvice call = advice.Call;
             RiverTile target = advice.Table.Offer.Target;
-            headline.Text = recommendation == null ? "鸣牌选择" : "建议" + recommendation.Name;
+            headline.Text = recommendation == null ? call.Prompt : "建议" + recommendation.Name;
+            if ((call.Actions & CallActions.Tsumo) != 0) return;
             if (target != null)
                 metrics.Text = Advice.OpponentNames[(int)target.Seat - 1] + "打出" + Tiles.Name(target.Face);
             else
-                metrics.Text = (call.Actions & CallActions.Kan) != 0 ? "本巡可杠" : "正在确认可鸣的牌";
-            if (mortalSuggestion != null && recommendation != null && recommendation.Action == CallActions.Chi)
-                metrics.Text += "  ·  使用 " + String.Join("、", recommendation.Used.Select(Tiles.Name));
+                metrics.Text = call.Pending ? "请核对当前操作和牌面" : call.Prompt;
+            if (target != null && recommendation != null) metrics.Text += "  ·  " + call.Prompt;
+            if (call.Win && call.OptionsText.Length > 0) metrics.Text += "  ·  另有 " + call.OptionsText;
+            if (recommendation != null && recommendation.UsedText.Length > 0)
+                metrics.Text += "  ·  使用 " + recommendation.UsedText;
             else if ((call.Actions & CallActions.Other) != 0) metrics.Text += "  ·  请核对其他可选操作";
             else if (recommendation == call.Pass && call.PassReason != null) metrics.Text += "  ·  " + call.PassReason;
             else if (recommendation == call.Pass && call.Choices.Any(choice => choice.Shanten == 0 && choice.WinningUnseen == 0))
@@ -1019,9 +1141,7 @@ namespace MahjongAssistant
 
         private static string DescribeCallChoice(CallChoice choice, Advice current)
         {
-            string name = choice.Name;
-            if (choice.Action == CallActions.Chi)
-                name += "（" + String.Join("＋", choice.Used.Select(Tiles.Name)) + "）";
+            string name = choice.Description;
             if (choice.Discard != null) name += (choice.Action == CallActions.None ? "，切" : "后切") + Tiles.Name(choice.Discard.Face);
             else if (choice.Action == CallActions.Kan) name += " · 补牌前";
             bool behindOnYaku = choice.Route != null && choice.Route.Shanten > choice.Shanten;
@@ -1042,15 +1162,17 @@ namespace MahjongAssistant
             if (advice == null || grid.CurrentRow == null) return;
             var option = grid.CurrentRow.Tag as DiscardOption;
             if (option == null) return;
-            if (advice.Call != null && (mortalSuggestion == null || mortalSuggestion.Call != null))
+            if (advice.Call != null && advice.Call.Win)
+                drawList.Text = advice.Call.Prompt + "  ·  请核对游戏和牌按钮";
+            else if (advice.Call != null && advice.Call.Pending)
+                drawList.Text = "请核对雀魂当前的操作按钮。";
+            else if (advice.Call != null && advice.Call.Actions != CallActions.Riichi
+                && (mortalSuggestion == null || mortalSuggestion.Call != null))
             {
                 CallAdvice call = advice.Call;
-                var choices = new[] { call.Pass }.Concat(call.Choices.Take(3));
                 CallChoice recommendation = mortalSuggestion == null ? call.Recommendation : mortalSuggestion.Call;
-                if (recommendation != null && recommendation != call.Pass)
-                    choices = new[] { recommendation, call.Pass }.Concat(call.Choices.Where(choice => choice != recommendation).Take(2));
-                drawList.Text = call.Choices.Length == 0 ? "核对雀魂当前的操作按钮。" : String.Join(Environment.NewLine,
-                    choices.Select(choice => DescribeCallChoice(choice, advice)));
+                drawList.Text = String.Join(Environment.NewLine, call.OrderedChoices(recommendation)
+                    .Select(choice => DescribeCallChoice(choice, advice)));
             }
             else if (!advice.Table.CanDiscard)
                 drawList.Text = DrawDetails(advice.WaitingForecast, advice.Shanten, advice.WaitingDraws, advice.WaitingFuriten);
@@ -1064,9 +1186,14 @@ namespace MahjongAssistant
             {
                 string details = DrawDetails(option.Forecast, option.Shanten, option.Draws, option.Furiten, option == displayDiscard);
                 drawList.Text = option == displayDiscard ? details : "切 " + Tiles.Name(option.Face) + "  ·  " + details;
+                if (advice.Call != null && advice.Call.Choices.Length > 0)
+                    drawList.Text = String.Join("、", advice.Call.Choices.Select(c => c.Description))
+                        + Environment.NewLine + drawList.Text;
             }
+            string cuts = advice.Call == null ? "" : advice.Call.RiichiCuts(advice);
+            if (cuts.Length > 0) drawList.Text = cuts + Environment.NewLine + drawList.Text;
             OpponentModel opponents = advice.OpponentsFor(advice.Policy);
-            DiscardRisk estimated = advice.DiscardRiskFor(option, advice.Policy);
+            DiscardRisk estimated = ShownRisk(advice,option);
             double attack = opponents == null ? option.Attack.ExpectedPoints
                 : opponents.ExpectedPoints(option.Attack, option.Draws, option.Furiten, option.Shanten);
             riskDetails.Text = Tiles.Name(option.Face) + "  " + String.Join("  /  ", option.ByOpponent.Select((_, index) =>
@@ -1075,11 +1202,17 @@ namespace MahjongAssistant
                     + "  ·  预计失点 " + Points(estimated.ExpectedLoss)
                     + (mortalSuggestion == null ? "  ·  推荐评分 " : "  ·  规则评分 ")
                     + Points(advice.DiscardScore(option, advice.Policy)) : "预计失点 " + Points(estimated.ExpectedLoss))
-                + Environment.NewLine + "放铳按可见信息估算" + (option.Attack.IncludesRiichi && advice.CanDiscard(option.Face) ? "。打点含立直估算。" : "。");
+                + Environment.NewLine + (blended == null ? "放铳按可见信息估算" : "放铳估算已融合对手推测")
+                + (option.Attack.IncludesRiichi && advice.CanDiscard(option.Face) ? "。打点含立直估算。" : "。");
             QueueTextLayout();
         }
 
-        private static string RiskText(DiscardOption option, int opponent, OpponentModel model, bool detail)
+        private DiscardRisk ShownRisk(Advice current, DiscardOption option)
+        {
+            return blended == null ? current.DiscardRiskFor(option,current.Policy) : blended.Risk(option);
+        }
+
+        private string RiskText(DiscardOption option, int opponent, OpponentModel model, bool detail)
         {
             Danger original = option.ByOpponent[opponent];
             double probability = RiskAgainst(option, opponent, model);
@@ -1091,8 +1224,9 @@ namespace MahjongAssistant
             return risk + "（" + reason + "）";
         }
 
-        private static double RiskAgainst(DiscardOption option, int opponent, OpponentModel model)
+        private double RiskAgainst(DiscardOption option, int opponent, OpponentModel model)
         {
+            if (blended != null) return blended.Against(option,opponent).Probability;
             return model == null ? option.ByOpponent[opponent].Risk.Probability : model.RiskAgainst(option, opponent).Probability;
         }
 
@@ -1122,8 +1256,9 @@ namespace MahjongAssistant
             int detailsHeight = FitDetails(drawList, cardWidth, detailLines);
             int statusWidth = width - readout.Padding.Horizontal - (int)readout.ColumnStyles[0].Width;
             int statusHeight = readout.Visible ? LabelHeight(status, statusWidth) + readout.Padding.Vertical : 0;
-            int headingWidth = (int)comparison.ColumnStyles[0].Width;
-            int comparisonHeight = comparison.Visible ? comparison.Padding.Vertical + Math.Max(LabelHeight(riskHeading, headingWidth),
+            int headingWidth = (int)(comparison.ColumnStyles[0].Width + comparison.ColumnStyles[1].Width)
+                + (blend.Visible ? blend.Width : 0);
+            int comparisonHeight = comparison.Visible ? comparison.Padding.Vertical + Math.Max(Math.Max(Font.Height + 12, blend.Height),
                 LabelHeight(matchStatus, width - headingWidth - comparison.Padding.Horizontal)) : 0;
             int riskHeight = selection.Visible ? FitDetails(riskDetails, width - selection.Padding.Horizontal, detailLines)
                 + selection.Padding.Vertical + selection.Margin.Vertical : 0;

@@ -9,13 +9,24 @@ namespace MahjongAssistant
 
         internal static CallOffer Read(BoardView board, RiverTile[] river, bool canDiscard)
         {
-            if (!HasSkip(board)) return null;
+            Point shift;
+            if (!FindSkip(board, out shift)) return null;
             CallActions actions = CallActions.None;
             int otherButtons = 0;
+            bool gap = false;
             for (int slot = 0; slot < 4; slot++)
             {
-                CallActions action = ReadButton(board, slot * ButtonSpacing);
-                if (action == CallActions.None) break;
+                CallActions action = ReadButton(board, shift.X - slot * ButtonSpacing, shift.Y);
+                if (action == CallActions.None)
+                {
+                    if (gap) break;
+                    gap = true;
+                    continue;
+                }
+                if (gap) actions |= CallActions.Incomplete;
+                gap = false;
+                // The same color twice cannot mean two pon/chi buttons.
+                if ((actions & action) != 0 || canDiscard) action = CallActions.Other;
                 actions |= action;
                 if (action == CallActions.Other) otherButtons++;
             }
@@ -25,45 +36,92 @@ namespace MahjongAssistant
             if (!canDiscard)
             {
                 Seat? active = ActiveSeat(board);
-                if (!active.HasValue && (actions & CallActions.Chi) != 0) active = Seat.Left;
+                // The turn lamp can change before the discard marker disappears.
+                bool chi = (actions & CallActions.Chi) != 0;
+                if (!active.HasValue && chi) active = Seat.Left;
                 Point? marker = DiscardMarker(board);
-                if (marker.HasValue) target = Rivers.MarkedDiscard(river, marker.Value, active);
-                else if (active.HasValue && active != Seat.Self) target = Rivers.LatestDiscard(river, active.Value);
+                if (marker.HasValue)
+                    target = Rivers.MarkedDiscard(river, marker.Value, chi ? (Seat?)Seat.Left : null);
+                else if (active.HasValue && active != Seat.Self && (!chi || active == Seat.Left))
+                    target = Rivers.LatestDiscard(river, active.Value);
+                if (target != null && (target.Claimed || target != Rivers.LatestDiscard(river, target.Seat)))
+                    target = null;
             }
             return new CallOffer(actions, target, otherButtons);
         }
 
-        private static bool HasSkip(BoardView board)
+        private static bool FindSkip(BoardView board, out Point shift)
         {
-            // The Skip button has a neutral wing and large near-white strokes over a dark outline.
-            int neutral = Count(board, new Rectangle(1027, 647, 40, 12), (r, g, b) =>
-                r >= 29 && r < 122 && Math.Abs(r - g) < 16 && Math.Abs(g - b) < 16);
-            int text = Count(board, new Rectangle(930, 597, 118, 47), (r, g, b) =>
-                r >= 160 && g >= 153 && b >= 120 && Math.Abs(r - g) < 33 && Math.Abs(g - b) < 48);
-            return neutral >= 57 && text >= 125;
+            // Search only near the action row. Check the grey wing first so normal
+            // frames without buttons don't pay for scanning all of the lettering.
+            shift = Point.Empty;
+            int best = 0;
+            int margin = Math.Min(255, (int)Math.Round(board.Bounds.Left * (double)BoardView.Width / board.Bounds.Width));
+            for (int anchor = 0; anchor <= (margin > 32 ? 1 : 0); anchor++)
+            for (int y = -20; y <= 20; y += 5)
+            for (int x = anchor * margin - 32; x <= anchor * margin + 32; x += 8)
+            {
+                int grey = 0;
+                for (int i = 0; i < 8; i++)
+                {
+                    int color = board.Pixel(1028 + x + 5 * i, 653 + y);
+                    int top = Pixels.MaxChannel(color);
+                    if (top >= 31 && top < 128 && top - Pixels.MinChannel(color) < 21) grey++;
+                }
+                if (grey < 5) continue;
+                var letters = new Rectangle(935 + x, 597 + y, 111, 48);
+                int text = Count(board, letters, (r, g, b) =>
+                    r >= 155 && g >= 145 && b >= 115 && Math.Abs(r - g) < 36 && Math.Abs(g - b) < 52);
+                if (text < 95 || text > 920) continue;
+                int shadow = Count(board, letters, (r, g, b) => r < 100 && g < 100 && b < 100);
+                if (shadow < 110) continue;
+                int edge = 0;
+                for (int i = 0; i < 12; i++)
+                {
+                    int column = 995 + x + i * 6;
+                    if (ColorDistance(board.Pixel(column, 658 + y), board.Pixel(column, 666 + y)) >= 24) edge++;
+                }
+                int score = Math.Min(text, 360) + grey * 12 + edge * 16 - Math.Abs(x - anchor * margin) - Math.Abs(y);
+                if (score > best) { best = score; shift = new Point(x, y); }
+            }
+            if (best == 0) return false;
+            // Align neighboring buttons to the lower edge of Skip. The player
+            // nameplate can occupy the third slot but ends higher up.
+            int bottom = shift.Y, strongest = 0;
+            for (int dy = shift.Y - 10; dy <= shift.Y + 8; dy++)
+            {
+                int gradient = 0;
+                for (int col = 1000 + shift.X; col <= 1056 + shift.X; col += 4)
+                {
+                    int inside = board.Pixel(col, 660 + dy);
+                    if (Pixels.MaxChannel(inside) - Pixels.MinChannel(inside) <= 22 && Pixels.MaxChannel(inside) < 130)
+                        gradient += Math.Min(90, ColorDistance(inside, board.Pixel(col, 663 + dy)));
+                }
+                if (gradient > strongest) { strongest = gradient; bottom = dy; }
+            }
+            shift.Y = bottom;
+            return true;
         }
 
-        private static CallActions ReadButton(BoardView board, int offset)
+        private static CallActions ReadButton(BoardView board, int x, int y)
         {
-            var wing = new Rectangle(820 - offset, 647, 38, 12);
-            int blue = Count(board, wing, (r, g, b) => r < 56 && g >= 55 && g - r > 35 && b - g >= 21);
-            int green = Count(board, wing, (r, g, b) => g >= 60 && g - r >= 30 && g - b >= 16);
-            if (blue >= 53) return CallActions.Pon;
-            if (green >= 53) return CallActions.Chi;
-
-            // Other actions can use different colors. Check for the button edge and outlined strokes.
-            int edge = 0;
-            for (int x = wing.Left; x < wing.Right; x += 2)
-            {
-                int inside = board.Pixel(x, 653);
-                int outside = board.Pixel(x, 670);
-                if (ColorDistance(inside, outside) >= 36) edge++;
-            }
-            var letters = new Rectangle(732 - offset, 594, 90, 49);
-            int bright = Count(board, letters, (r, g, b) => Math.Max(r, Math.Max(g, b)) >= 169
-                && Math.Min(r, Math.Min(g, b)) >= 91);
+            var letters = new Rectangle(723 + x, 593 + y, 101, 54);
+            int bright = Count(board, letters, (r, g, b) => (Math.Max(r, Math.Max(g, b)) >= 158
+                && Math.Min(r, Math.Min(g, b)) >= 78) || (r >= 206 && g >= 96 && r - b >= 90));
+            if (bright < 30) return CallActions.None;
             int dark = Count(board, letters, (r, g, b) => Math.Max(r, Math.Max(g, b)) <= 123);
-            return edge >= 9 && bright >= 36 && dark >= 42 ? CallActions.Other : CallActions.None;
+            if (dark < 36) return CallActions.None;
+
+            var wing = new Rectangle(816 + x, 646 + y, 36, 13);
+            int blue = Count(board, wing, (r, g, b) => r < 60 && g >= 49 && g - r > 32 && b - g >= 17);
+            int green = Count(board, wing, (r, g, b) => g >= 55 && g - r >= 26 && g - b >= 14);
+            if (blue >= 45 && blue > green) return CallActions.Pon;
+            if (green >= 45) return CallActions.Chi;
+
+            int edge = 0;
+            for (int column = 723 + x; column < 843 + x; column += 4)
+                if (ColorDistance(board.Pixel(column, 659 + y), board.Pixel(column, 665 + y)) >= 26) edge++;
+            return edge >= 20 ? CallActions.Other : CallActions.None;
         }
 
         private static Seat? ActiveSeat(BoardView board)

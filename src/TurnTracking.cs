@@ -51,6 +51,7 @@ namespace MahjongAssistant
 
         internal bool CanAct { get { return confirmed != null && (confirmed.CanDiscard || confirmed.Offer != null); } }
         internal bool NeedsConfirmation { get; private set; }
+        internal TableReading Observed { get { return pending; } }
 
         internal void Reset()
         {
@@ -72,6 +73,8 @@ namespace MahjongAssistant
             }
             unreadableFrames = 0;
             TableReading previous = pending;
+            if (table.Offer != null && table.Offer.Target == null && !table.CanDiscard)
+                table = RestoreTarget(previous, table);
             pending = table;
             NeedsConfirmation = previous == null || (table.MeldCount == 0 && previous.DrawIndex != table.DrawIndex)
                 || previous.MeldCount != table.MeldCount || !previous.Hand.SequenceEqual(table.Hand)
@@ -92,12 +95,10 @@ namespace MahjongAssistant
             {
                 if (before != null && before.Offer != null && before.Hand.SequenceEqual(table.Hand))
                 {
-                    if (CallOffer.Same(before.Offer, table.Offer) && !ResolvedMatchLength(before, table)
+                    if (CallOffer.Same(before.Offer, table.Offer) && before.RiichiSeats[0] == table.RiichiSeats[0]
+                        && before.Indicators.SequenceEqual(table.Indicators) && !ResolvedMatchLength(before, table)
                         && !RecoveredMatch(before, previous, table) && !RecoveredMelds(before, previous, table)
                         && !RecoveredOpponentMelds(before, previous, table)) return null;
-                    // The glowing marker can fade during a prompt. Keep the verified target while the buttons stay visible.
-                    if (before.Offer.Actions == table.Offer.Actions && before.Offer.OtherButtons == table.Offer.OtherButtons
-                        && before.Offer.Target != null && table.Offer.Target == null) return null;
                 }
                 confirmed = table;
                 if (!table.CanDiscard) publishedDiscard = null;
@@ -127,6 +128,28 @@ namespace MahjongAssistant
             var advice = new Advice(table, calledForDiscard, policy);
             if (table.CanDiscard) publishedDiscard = table;
             return advice;
+        }
+
+        private static TableReading RestoreTarget(TableReading previous, TableReading table)
+        {
+            // A fading marker must not reset the confirmation loop. Rebind to the
+            // same physical discard in this frame only while the entire river agrees.
+            if (previous == null || previous.Offer == null || previous.Offer.Target == null
+                || previous.Offer.Actions != table.Offer.Actions || previous.Offer.OtherButtons != table.Offer.OtherButtons
+                || DifferentRound(previous, table) || previous.Remaining != table.Remaining
+                || !previous.Hand.SequenceEqual(table.Hand) || !previous.MeldTiles.SequenceEqual(table.MeldTiles)
+                || !previous.Indicators.SequenceEqual(table.Indicators) || previous.River.Length != table.River.Length)
+                return table;
+            RiverTile target = null;
+            for (int i = 0; i < table.River.Length; i++)
+            {
+                RiverTile a = previous.River[i], b = table.River[i];
+                if (a.Seat != b.Seat || a.Face != b.Face || a.Claimed != b.Claimed || a.Sideways != b.Sideways
+                    || a.RiverRow != b.RiverRow || System.Math.Abs(a.BoundsInRiver.X - b.BoundsInRiver.X) > 12) return table;
+                if (a == previous.Offer.Target && !b.Claimed) target = b;
+            }
+            if (target == null) return table;
+            return table.WithContext(table.Match, new CallOffer(table.Offer.Actions, target, table.Offer.OtherButtons));
         }
 
         private static bool AdvancedDraw(TableReading issued, TableReading previous, TableReading current)

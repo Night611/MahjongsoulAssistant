@@ -2,6 +2,9 @@ using System;
 using System.IO;
 using System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyVersion("0.16.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.16.0.0")]
+
 namespace MahjongAssistant
 {
     internal static class Program

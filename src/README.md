@@ -10,3 +10,7 @@
 | Mortal 输入与推理 | [MortalInput](MortalInput.cs)、[MortalAdvisor](MortalAdvisor.cs) |
 
 [Android 项目文件](../android/MahjongAssistant.Android.csproj) 列出了手机端共享的源文件。
+
+## 自动策略与对手推测
+
+[RankedDefense.cs](RankedDefense.cs) 负责轻防 530、东风 621 和半庄 624 的弃牌选择。[OpponentForecast.cs](OpponentForecast.cs) 和 [ForecastNetwork.cs](ForecastNetwork.cs) 根据可见信息估计风险。[OpponentPanel.cs](OpponentPanel.cs) 在 Windows 上展示三家估计。

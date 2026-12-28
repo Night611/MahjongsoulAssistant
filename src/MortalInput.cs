@@ -63,13 +63,17 @@ namespace MahjongAssistant
             TableReading table = advice.Table;
             if (!table.CanDiscard && table.Offer == null) return null;
             if (advice.Completed != null && (advice.Completed.Tsumo != null || advice.Completed.Uncertain)) return null;
+            CallAdvice call = advice.Call;
+            // A confirmed win is handled by the scorer. Never submit a pass-only
+            // mask for it, or for a prompt whose target has not yet been read.
+            if (call != null && call.Win) return null;
+            if (call != null && call.Pending) { reason = "操作选项待确认"; return null; }
             MatchPosition match = table.Match;
             if (match == null) { reason = "局数或点数待确认"; return null; }
             if (table.FixedGroups == null) { reason = "自家副露待确认"; return null; }
             if (table.Indicators.Length < 1 || table.Indicators.Length > 5 || match.ScheduledHand < 0 || match.ScheduledHand >= 12)
             { reason = "局面资料待确认"; return null; }
 
-            CallAdvice call = advice.Call;
             RiverTile target = table.Offer == null ? null : table.Offer.Target;
             if (!table.CanDiscard && (call == null || target == null || target.Seat == Seat.Self || (call.Actions & CallActions.Other) != 0))
             { reason = "鸣牌选项待确认"; return null; }

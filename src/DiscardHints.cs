@@ -33,11 +33,13 @@ namespace MahjongAssistant
                 hints.Select(h => Tiles.Name(h.Option.Face) + " " + h.Index));
         }
 
-        internal static TileHint[] Rank(Advice advice, MortalEvaluation evaluation, PlayStyle style)
+        internal static TileHint[] Rank(Advice advice, MortalEvaluation evaluation, PlayStyle style,
+            Func<DiscardOption, DiscardRisk> forecast = null, double strength = 1)
         {
             var model = evaluation == null ? null : evaluation.Suggestion;
             var table = advice.Table;
-            if (!table.CanDiscard || (model == null ? advice.Call != null : model.Call != null)) return Empty;
+            if (!table.CanDiscard || (advice.Call != null && (advice.Call.Win || advice.Call.Pending))
+                || (model == null ? advice.Call != null && advice.Call.Actions != CallActions.Riichi : model.Call != null)) return Empty;
             var preferred = model == null ? advice.Recommendation : model.Discard;
             if (preferred == null) return Empty;
             bool riichi = model != null && model.Riichi;
@@ -67,11 +69,24 @@ namespace MahjongAssistant
                 }
                 else if (style == PlayStyle.Defense)
                 {
-                    var risk = advice.DiscardRiskFor(option, advice.Policy);
+                    var risk = forecast == null ? advice.DiscardRiskFor(option, advice.Policy) : forecast(option);
                     weights[i] -= 55 * risk.Probability + risk.ExpectedLoss / 350.0;
+                }
+                // Keep S42's action mask and reach decision. Only nudge close discards,
+                // with much less influence during an explicit push.
+                if (model != null && forecast != null && style != PlayStyle.Defense)
+                {
+                    var risk = forecast(option);
+                    weights[i] -= Math.Min(.45, risk.ExpectedLoss / 2100.0) * (style == PlayStyle.Attack ? .2 : strength);
                 }
             }
 
+            return Indices(table,legal,weights,first,riichi);
+        }
+
+        internal static TileHint[] Indices(TableReading table, DiscardOption[] legal, double[] weights,
+            int first, bool riichi)
+        {
             // Relative indices over ALL legal faces, not win percentages. Prefer the
             // separated draw, then the last copy. Red and ordinary fives are distinct.
             double peak = weights.Max();

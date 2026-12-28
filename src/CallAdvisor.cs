@@ -5,7 +5,10 @@ using System.Linq;
 namespace MahjongAssistant
 {
     [Flags]
-    internal enum CallActions { None = 0, Chi = 1, Pon = 2, Kan = 4, Other = 8 }
+    internal enum CallActions
+    {
+        None = 0, Chi = 1, Pon = 2, Kan = 4, Other = 8, Riichi = 16, Ron = 32, Tsumo = 64, Incomplete = 128
+    }
 
     internal sealed class CallOffer
     {
@@ -66,6 +69,15 @@ namespace MahjongAssistant
         {
             return current.AttackScore(Attack, Discard, Draws, Furiten, Shanten, current.Policy);
         }
+        internal string UsedText
+        {
+            get
+            {
+                return Action == CallActions.Chi || Action == CallActions.Pon
+                    ? String.Join("＋", Used.Select(Tiles.Name)) : "";
+            }
+        }
+        internal string Description { get { return UsedText.Length == 0 ? Name : Name + "（" + UsedText + "）"; } }
         internal int Unseen { get { return Draws.Sum(draw => draw.Unseen); } }
         internal int WinningUnseen { get { return Draws.Where(draw => draw.Win != null && draw.Win.HasYaku).Sum(draw => draw.Unseen); } }
     }
@@ -77,6 +89,55 @@ namespace MahjongAssistant
         internal readonly CallChoice Recommendation;
         internal readonly CallActions Actions;
         internal readonly string PassReason;
+
+        internal bool Win { get { return (Actions & (CallActions.Ron | CallActions.Tsumo)) != 0; } }
+        internal bool Pending { get { return !Win && ((Actions & CallActions.Other) != 0
+            || (Actions != CallActions.Riichi && Choices.Length == 0)); } }
+
+        internal IEnumerable<CallChoice> OrderedChoices(CallChoice pick)
+        {
+            if (Win || Pending) yield break;
+            if (pick != null && pick != Pass) yield return pick;
+            yield return Pass;
+            foreach (CallChoice choice in Choices)
+                if (choice != pick) yield return choice;
+        }
+
+        internal string RiichiCuts(Advice advice)
+        {
+            if ((Actions & CallActions.Riichi) == 0 || Pending || Win) return "";
+            return "立直可切  " + String.Join("、", advice.Options
+                .Where(o => o.Shanten == 0 && advice.CanDiscard(o.Face)).Select(o => Tiles.Name(o.Face)));
+        }
+
+        internal string OptionsText
+        {
+            get
+            {
+                var names = new List<string>();
+                if ((Actions & CallActions.Chi) != 0) names.Add("吃");
+                if ((Actions & CallActions.Pon) != 0) names.Add("碰");
+                if ((Actions & CallActions.Kan) != 0)
+                {
+                    var kans = Choices.Where(c => c.Action == CallActions.Kan).Select(c => c.Name.Substring(0, 2)).Distinct().ToArray();
+                    if (kans.Length == 0) names.Add("杠");
+                    else names.AddRange(kans);
+                }
+                if ((Actions & CallActions.Riichi) != 0) names.Add("立直");
+                return String.Join(" / ", names);
+            }
+        }
+
+        internal string Prompt
+        {
+            get
+            {
+                if ((Actions & CallActions.Tsumo) != 0) return "可自摸";
+                if ((Actions & CallActions.Ron) != 0) return "可荣和";
+                string label = OptionsText;
+                return Pending ? (label.Length == 0 ? "操作" : label) + "待确认" : "可" + label;
+            }
+        }
 
         internal CallAdvice(CallChoice pass, CallChoice[] choices, CallChoice recommendation, CallActions actions,
             string passReason = null)
@@ -100,7 +161,7 @@ namespace MahjongAssistant
                 discard == null ? current.Shanten : discard.Shanten, discard, passDraws, discard == null ? current.Route : discard.Route,
                 discard == null ? current.WaitingForecast : discard.Forecast, discard == null ? current.WaitingFuriten : discard.Furiten,
                 discard == null ? current.WaitingAttack : discard.Attack);
-            CallActions actions = ResolveKan(current);
+            CallActions actions = ResolveActions(current);
             CallChoice[] choices = (table.CanDiscard ? OwnKanChoices(current, actions) : Responses(current, actions))
                 .OrderByDescending(choice => current.Policy == DiscardPolicy.Efficiency ? 0 : choice.Net(current))
                 .ThenBy(choice => choice.Route == null ? Int32.MaxValue : choice.Route.Shanten)
@@ -108,9 +169,12 @@ namespace MahjongAssistant
                 .ThenByDescending(choice => choice.Forecast.TwoDrawTsumo).ThenByDescending(choice => choice.Unseen)
                 .ThenBy(choice => choice.Discard == null ? 0 : choice.Discard.Danger.Score).ToArray();
 
-            // If another action is present, keep the comparison visible without overriding that choice.
+            // An incomplete set of choices must not collapse into a pass-only decision.
+            CallActions available = choices.Aggregate(CallActions.None, (mask, choice) => mask | choice.Action);
+            if ((actions & (CallActions.Chi | CallActions.Pon | CallActions.Kan) & ~available) != 0)
+                actions |= CallActions.Other;
             CallChoice recommendation = null;
-            if (choices.Length > 0 && (actions & CallActions.Other) == 0
+            if (choices.Length > 0 && (actions & (CallActions.Other | CallActions.Ron | CallActions.Tsumo)) == 0
                 && (current.Completed == null || (current.Completed.Tsumo == null && !current.Completed.Uncertain)))
                 recommendation = choices.FirstOrDefault(choice => Improves(current, choice, pass)) ?? pass;
             string passReason = recommendation == pass && DiscardStrategy.ChecksCallYaku(current.Policy)
@@ -118,46 +182,69 @@ namespace MahjongAssistant
             return new CallAdvice(pass, choices, recommendation, actions, passReason);
         }
 
-        private static CallActions ResolveKan(Advice current)
+        private static CallActions ResolveActions(Advice current)
         {
             TableReading table = current.Table;
             CallOffer offer = table.Offer;
-            CallActions actions = offer.Actions;
-            int otherButtons = offer.OtherButtons;
-            if (table.CanDiscard || (offer.Target != null && offer.Target.Seat != Seat.Left))
-            {
-                // A similar-looking button cannot be chi from a non-left seat, or a call from one's own draw.
-                if (offer.Has(CallActions.Chi)) { actions = (actions & ~CallActions.Chi) | CallActions.Other; otherButtons++; }
-                if (table.CanDiscard && offer.Has(CallActions.Pon))
-                { actions = (actions & ~CallActions.Pon) | CallActions.Other; otherButtons++; }
-            }
-            if (otherButtons == 0 || offer.Has(CallActions.Kan)) return actions;
-
-            int otherPossible = 0;
-            bool canKan = HasKanShape(table.Hand, table.MeldCount, table.CanDiscard, table.OpenTriplets, offer.Target);
+            RiverTile target = offer.Target;
+            CallActions known = offer.Actions & (CallActions.Chi | CallActions.Pon | CallActions.Kan);
+            int unknown = offer.OtherButtons;
+            if (offer.Has(CallActions.Other) && unknown == 0) unknown = 1;
             if (table.CanDiscard)
             {
-                if (current.Shanten < 0) otherPossible++;
-                if (current.Shanten == 0 && table.Closed && !current.SelfRiichi) otherPossible++;
-                if (table.MeldCount == 0 && table.Hand.Select(Tiles.Kind).Distinct()
-                    .Count(kind => kind >= 27 || kind % 9 == 0 || kind % 9 == 8) >= 9) otherPossible++;
+                if (offer.Has(CallActions.Chi)) unknown++;
+                if (offer.Has(CallActions.Pon)) unknown++;
+                known &= CallActions.Kan;
+                if (current.Completed != null && current.Completed.Tsumo != null) return CallActions.Tsumo;
+                if (current.AfterCall) return CallActions.Other;
             }
             else
             {
-                if (offer.Target == null || current.SelfRiichi || table.MeldCount >= 4) return actions;
-                int called = Tiles.Kind(offer.Target.Face);
-                if (current.Shanten == 0)
-                {
-                    var counts = new int[Tiles.Kinds];
-                    foreach (int face in table.Hand) counts[Tiles.Kind(face)]++;
-                    counts[called]++;
-                    if (new Shanten(table.MeldCount).Calculate(counts) < 0) otherPossible++;
-                }
+                if (target == null || target.Seat == Seat.Self || target.Claimed) return known | CallActions.Other;
+                if (offer.Has(CallActions.Chi) && target.Seat != Seat.Left)
+                { known &= ~CallActions.Chi; unknown++; }
+                if (current.SelfRiichi || table.Remaining == 0) known = CallActions.None;
+                // A win button may still be animating beside an already visible
+                // chi/pon. Do not recommend skipping a legal winning shape.
+                if (unknown == 0 && CanRon(current, target)) return known | CallActions.Other;
             }
-            // Identify a kan when there is a matching set and the extra button cannot all be explained by other legal actions.
-            if (!canKan || otherButtons <= otherPossible) return actions;
-            CallActions resolved = actions | CallActions.Kan;
-            return otherButtons == 1 ? resolved & ~CallActions.Other : resolved;
+            if (offer.Has(CallActions.Incomplete)) return known | CallActions.Other;
+            if (unknown == 0) return known == CallActions.None ? CallActions.Other : known;
+
+            // Only assign indistinct buttons when the visible count matches the legal
+            // alternatives. In particular, a fourth copy and a winning tile can coincide.
+            bool kan = (known & CallActions.Kan) == 0 && table.Remaining != 0 && table.Indicators.Length < 5
+                && HasKanShape(table.Hand, table.MeldCount, table.CanDiscard, table.OpenTriplets, target)
+                && (!current.SelfRiichi || (table.CanDiscard && table.DrawIndex >= 0
+                    && RiichiKanKeepsWaits(table, Tiles.Kind(table.Hand[table.DrawIndex]))));
+            bool reach = table.CanDiscard && table.Closed && !current.SelfRiichi && current.Shanten == 0
+                && (table.Match == null || table.Match.Scores[0] >= 1000)
+                && (table.Remaining < 0 || table.Remaining >= 4)
+                && current.Options.Any(o => o.Shanten == 0 && current.CanDiscard(o.Face));
+            bool ron = !table.CanDiscard && CanRon(current, target);
+            bool abort = table.CanDiscard && table.MeldCount == 0 && table.River.All(t => t.Seat != Seat.Self)
+                && table.Hand.Select(Tiles.Kind).Distinct().Count(k => k >= 27 || k % 9 == 0 || k % 9 == 8) >= 9;
+            int possible = (kan ? 1 : 0) + (reach ? 1 : 0) + (ron ? 1 : 0) + (abort ? 1 : 0);
+            if (possible == 0 || possible > unknown) return known | CallActions.Other;
+            if (kan) known |= CallActions.Kan;
+            if (reach) known |= CallActions.Riichi;
+            if (ron) known |= CallActions.Ron;
+            if (abort || possible < unknown) known |= CallActions.Other;
+            return known;
+        }
+
+        private static bool CanRon(Advice current, RiverTile target)
+        {
+            if (current.Shanten != 0 || current.WaitingFuriten) return false;
+            TableReading table = current.Table;
+            int kind = Tiles.Kind(target.Face);
+            var counts = new int[Tiles.Kinds];
+            foreach (int face in table.Hand) counts[Tiles.Kind(face)]++;
+            // The offered tile is already in the river, so an actual last copy may
+            // be missing from the list of unseen draws. Check the completed hand.
+            if (++counts[kind] > 4 || new Shanten(table.MeldCount).Calculate(counts) >= 0) return false;
+            var situation = table.Remaining == 0 ? WinSituation.LastDiscard : WinSituation.None;
+            return YakuRules.Check(table, counts, kind, current.SelfRiichi, context: new WinContext(situation)).Ron != null;
         }
 
         internal static bool HasKanShape(IEnumerable<int> hand, int meldCount, bool canDiscard, int[] openTriplets, RiverTile target)

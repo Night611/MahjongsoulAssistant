@@ -135,7 +135,11 @@ namespace MahjongAssistant
             finally { scoring.Release(); }
         }
 
+#if SELFPLAY
+        internal sealed class Engine : IDisposable
+#else
         private sealed class Engine : IDisposable
+#endif
         {
             private const int ObservationChannels = 1012, TileKinds = 34, Actions = 46;
             private static readonly string[] InputNames = { "observation", "legal" };
@@ -147,6 +151,10 @@ namespace MahjongAssistant
             private readonly OrtValue[] inputs = new OrtValue[2];
             private readonly OrtValue[] outputs = new OrtValue[1];
             private readonly InferenceSession model;
+#if GPUARENA
+            private ArenaGpuTicket ticket;
+            private static int checks;
+#endif
 
             [DllImport("riichi_encoder", CallingConvention = CallingConvention.Cdecl)]
             private static extern int riichi_encoder_warm_up();
@@ -158,9 +166,22 @@ namespace MahjongAssistant
             internal Engine(string path)
             {
                 if (riichi_encoder_warm_up() != 0) throw new InvalidOperationException("Mortal encoder could not initialize.");
+#if GPUARENA
+                if (ArenaGpu.Instance != null)
+                {
+                    ticket = new ArenaGpuTicket { Observation=observation, Mask=mask, Scores=scores };
+                    buffers[0] = GCHandle.Alloc(observation,GCHandleType.Pinned);
+                    buffers[1] = GCHandle.Alloc(mask,GCHandleType.Pinned);
+                    if (Interlocked.Increment(ref checks) != 1) return;
+                    buffers[0].Free(); buffers[1].Free();
+                }
+#endif
                 using (var options = new SessionOptions { IntraOpNumThreads = Math.Min(4, Environment.ProcessorCount) })
                 {
-#if ANDROID
+#if SELFPLAY
+                    options.IntraOpNumThreads = 1;
+                    options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
+#elif ANDROID
                     options.IntraOpNumThreads = Math.Min(2, Environment.ProcessorCount);
                     options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
 #endif
@@ -219,6 +240,23 @@ namespace MahjongAssistant
                     any |= mask[action] != 0;
                 }
                 if (!any) return -1;
+#if GPUARENA
+                if (ticket != null)
+                {
+                    ArenaGpu.Instance.Evaluate(ticket);
+                    if(model != null && checks < 170)
+                    {
+                        float[] gpu=(float[])scores.Clone();
+                        model.Run(run, InputNames, inputs, OutputNames, outputs);
+                        for(int k=0;k<Actions;k++)
+                            if(mask[k]!=0 && !(Math.Abs(gpu[k]-scores[k]) < .00015))
+                                throw new InvalidOperationException("GPU/CPU mismatch: "+gpu[k]+" / "+scores[k]);
+                        Array.Copy(gpu,scores,scores.Length);
+                        Interlocked.Increment(ref checks);
+                    }
+                }
+                else
+#endif
                 model.Run(run, InputNames, inputs, OutputNames, outputs);
 
                 int best = -1;
@@ -241,6 +279,10 @@ namespace MahjongAssistant
 
             public void Dispose()
             {
+#if GPUARENA
+                if (ticket!=null) ticket.Ready.Dispose();
+                if (model==null) { buffers[0].Free(); buffers[1].Free(); return; }
+#endif
                 foreach (OrtValue input in inputs) if (input != null) input.Dispose();
                 foreach (OrtValue output in outputs) if (output != null) output.Dispose();
                 for (int i = 0; i < buffers.Length; i++) if (buffers[i].IsAllocated) buffers[i].Free();

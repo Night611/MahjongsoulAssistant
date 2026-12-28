@@ -238,8 +238,13 @@ namespace MahjongAssistant
             if (Match == null || Match.Length == length) return this;
             var match = new MatchPosition(Match.ScheduledHand, Match.Honba, Match.DealerSeatIndex,
                 Match.InitialDealerSeatIndex, Match.Scores, Match.Deposits, length, Match.HonbaKnown);
+            return WithContext(match, Offer);
+        }
+
+        internal TableReading WithContext(MatchPosition match, CallOffer offer)
+        {
             return new TableReading(Hand, Indicators, River, DrawIndex, MeldCount, MeldTiles, UsesYoloRiver,
-                CallRestrictedKinds, Offer, OpenTriplets, RoundWind, SeatWind, FixedGroups, OpponentMeldCounts, RiichiSeats,
+                CallRestrictedKinds, offer, OpenTriplets, RoundWind, SeatWind, FixedGroups, OpponentMeldCounts, RiichiSeats,
                 match, DetectedLength, Remaining, OpponentMelds, FixedGroups != null, Layout);
         }
     }
@@ -605,7 +610,8 @@ namespace MahjongAssistant
             Route = planner.Find(counts, Shanten, table.CanDiscard ? null : WaitingDraws);
             if (!table.CanDiscard) WaitingAttack = attackModel.Evaluate(counts, Shanten, Route, WaitingDraws, WaitingForecast, WaitingFuriten, heldDora);
             if (Shanten < 0 && table.CanDiscard && !AfterCall)
-                Completed = YakuRules.Check(table, counts, table.DrawIndex < 0 ? -1 : Tiles.Kind(table.Hand[table.DrawIndex]), SelfRiichi);
+                Completed = YakuRules.Check(table, counts, table.DrawIndex < 0 ? -1 : Tiles.Kind(table.Hand[table.DrawIndex]), SelfRiichi,
+                    context: new WinContext(table.Remaining == 0 ? WinSituation.LastDraw : WinSituation.None));
             int[] relevant = Enumerable.Range(0, Opponents.Length).Where(index => Riichi[index]).ToArray();
             if (relevant.Length == 0) relevant = Enumerable.Range(0, Opponents.Length).ToArray();
 

@@ -527,8 +527,8 @@ namespace MahjongAssistant
             CallOffer offer = CallVision.Read(board, validRiver, canDiscard);
             int[] triplets = ownMelds.Select(meld => meld.Shape).Where(group => group.Open && !group.Sequence && group.Size == 3)
                 .Select(group => group.Kind).ToArray();
-            if (offer != null && offer.Actions == CallActions.Other
-                && !CallAdvisor.HasKanShape(hand, meldCount, canDiscard, triplets, offer.Target)) offer = null;
+            // Keep non-chi/pon buttons until the full hand, score and waits are known.
+            // A lone button can also be riichi, ron or tsumo.
             int roundWind = ReadRoundWind(board);
             int seatWind = ReadSeatWind(board);
             return new TableReading(hand.ToArray(), indicators.ToArray(), validRiver, draw, meldCount, melds,

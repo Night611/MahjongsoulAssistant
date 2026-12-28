@@ -16,11 +16,13 @@ namespace MahjongAssistant
         [DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
         private static readonly HashSet<IntPtr> Excluded = new HashSet<IntPtr>();
         private readonly bool primary;
+        private readonly bool banner;
         private string label = "";
 
-        internal TileBadgeWindow(bool primary)
+        internal TileBadgeWindow(bool primary, bool banner = false)
         {
             this.primary = primary;
+            this.banner = banner;
             Visible = false;
             SetTopLevel(true);
             SetStyle(ControlStyles.Selectable, false);
@@ -72,12 +74,15 @@ namespace MahjongAssistant
                 Bounds = bounds;
                 using (var shape = new GraphicsPath())
                 {
-                    int h = Height * 82 / 100, d = Math.Max(4, Width / 6);
+                    int h = banner ? Height : Height * 82 / 100, d = Math.Max(4, Math.Min(Width / 6, h / 2));
                     shape.AddArc(0, 0, d, d, 180, 90);
                     shape.AddArc(Width - d, 0, d, d, 270, 90);
                     shape.AddArc(Width - d, h - d, d, d, 0, 90);
-                    shape.AddLine(Width * .61f, h, Width * .5f, Height);
-                    shape.AddLine(Width * .5f, Height, Width * .39f, h);
+                    if (!banner)
+                    {
+                        shape.AddLine(Width * .61f, h, Width * .5f, Height);
+                        shape.AddLine(Width * .5f, Height, Width * .39f, h);
+                    }
                     shape.AddArc(0, h - d, d, d, 90, 90);
                     shape.CloseFigure();
                     Region = new Region(shape);
@@ -99,6 +104,16 @@ namespace MahjongAssistant
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (banner)
+            {
+                AssistantUi.PaintSurface(e.Graphics, new RectangleF(.5f, .5f, Width - 1, Height - 1),
+                    Height * .24f, AssistantUi.Decision, AssistantUi.Accent);
+                using (var font = new Font("Microsoft YaHei UI", Height * .51f, FontStyle.Bold, GraphicsUnit.Pixel))
+                    TextRenderer.DrawText(e.Graphics, label, font, ClientRectangle, AssistantUi.Accent,
+                        TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter
+                        | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                return;
+            }
             DrawBadge(e.Graphics, ClientSize, primary, label);
         }
 
